@@ -107,7 +107,7 @@ export function McpEditor({
               </div>
             </>
           )}
-          {["codex", "opencode"].includes(kind) && (
+          {["codex", "opencode", "omp"].includes(kind) && (
             <div className="flex items-center justify-between">
               <Label htmlFor="mcp-enabled">启用服务器</Label>
               <Switch

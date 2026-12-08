@@ -42,6 +42,14 @@ const permissions: Record<string, { value: string; label: string }[]> = {
     { value: "code", label: "Code · 修改代码" },
     { value: "architect", label: "Architect · 设计后交给编辑模型" },
   ],
+  omp: [
+    { value: "read-only", label: "只读 · 读取与搜索" },
+    { value: "default", label: "Default · 沿用 OMP 配置" },
+    { value: "yolo", label: "YOLO · 自动执行工具" },
+    { value: "write", label: "Write · 自动批准读取和写入" },
+    { value: "always-ask", label: "Ask · 工具执行前审批" },
+    { value: "always-ask-cached", label: "Ask cached · 记住已批准的目标" },
+  ],
   goose: [
     { value: "chat", label: "Chat · 对话，不执行工具" },
     { value: "approve", label: "Approve · 工具执行前审批" },
@@ -70,6 +78,7 @@ export function normalizePermission(kind: string, value?: string) {
     qodercn: "accept_edits",
     gemini: "auto_edit",
     opencode: "build",
+    omp: "yolo",
     aider: "code",
     goose: "approve",
   };

@@ -116,6 +116,17 @@ fn paths(home: &Path, scope: &Scope) -> Result<(PathBuf, Vec<PathBuf>), String> 
             base.join(".qwen/settings.json"),
             vec![base.join(".qwen/skills")],
         ),
+        "omp" => {
+            let root = if user {
+                crate::omp::config_root(&base)
+            } else {
+                base.join(".omp")
+            };
+            (
+                root.join("mcp.json"),
+                vec![root.join("skills"), base.join(".agents/skills")],
+            )
+        }
         "gemini" => (
             base.join(".gemini/settings.json"),
             vec![base.join(".gemini/skills"), base.join(".agents/skills")],
@@ -504,7 +515,9 @@ mod tests {
     fn mcp_preserves_other_fields_and_rejects_stale_revision() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap();
-        for kind in ["claude", "qwen", "gemini", "opencode", "codex", "qodercn"] {
+        for kind in [
+            "claude", "qwen", "gemini", "opencode", "codex", "qodercn", "omp",
+        ] {
             let scope = Scope {
                 kind: kind.into(),
                 project: Some(home.to_string_lossy().into()),

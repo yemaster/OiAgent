@@ -207,9 +207,9 @@ pub async fn stage_attachment(
         match (path, name, data) {
             (Some(path), None, None) => {
                 // Reject before copying so an over-budget file never leaves a staged copy.
-                if remaining.is_some_and(|limit| {
-                    fs::metadata(&path).is_ok_and(|meta| meta.len() > limit)
-                }) {
+                if remaining
+                    .is_some_and(|limit| fs::metadata(&path).is_ok_and(|meta| meta.len() > limit))
+                {
                     return Err("附件合计不能超过 20 MB".into());
                 }
                 let bytes = bounded_read(Path::new(&path))?;
@@ -302,6 +302,10 @@ pub fn content(agent: &Agent, prompt: &str, items: &[Attachment]) -> Result<Valu
 pub fn arguments(kind: &str, items: &[Attachment]) -> Vec<String> {
     let mut args = vec![];
     for item in items {
+        if kind == "omp" {
+            args.push(format!("@{}", item.path));
+            continue;
+        }
         let flag = match kind {
             "codex" if item.image() => "--image",
             "opencode" => "--file",

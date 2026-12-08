@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Codex · Claude Code · Qwen Code · Qoder CLI CN · Gemini CLI · OpenCode · Aider · Goose
+  Codex · Claude Code · Qwen Code · Qoder CLI CN · Gemini CLI · OpenCode · Oh my pi · Aider · Goose
 </p>
 
 <p align="center">

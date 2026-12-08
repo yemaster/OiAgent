@@ -114,8 +114,10 @@ fn validate_input(input: &WriteSkillInput) -> Result<(), String> {
     if input.current_content.len() > 96 * 1024 {
         return Err("当前 Skill 超过 96 KB，请缩短内容后重试".into());
     }
-    if !["claude", "codex", "qwen", "gemini", "opencode", "qodercn"]
-        .contains(&input.agent_kind.as_str())
+    if ![
+        "claude", "codex", "qwen", "gemini", "opencode", "qodercn", "omp",
+    ]
+    .contains(&input.agent_kind.as_str())
     {
         return Err("不支持的 Agent".into());
     }
@@ -248,6 +250,7 @@ mod tests {
         });
         let config = LlmConfig {
             agent_runner: None,
+            api_format: Default::default(),
             base_url: format!("http://{address}/v1"),
             model: "configured-model".into(),
             api_key: "test-key".into(),

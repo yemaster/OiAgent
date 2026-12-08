@@ -305,6 +305,7 @@ pub fn shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<(), Stri
         drop(project_guard);
         crate::temporary_projects::cleanup_ephemeral_projects(&state);
         state.shutdown_complete.store(true, Ordering::Release);
+        state.workflow_mcp.lock().unwrap().stop();
         Ok(())
     })();
     if result.is_err() {

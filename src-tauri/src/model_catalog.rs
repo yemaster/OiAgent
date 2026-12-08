@@ -272,6 +272,15 @@ impl Probe {
 }
 fn discover(agent: &Agent, project: &str) -> Result<Catalog, String> {
     match agent.kind.as_str() {
+        "omp" => {
+            let (probe, _auth) =
+                Probe::start(agent, project, &["models", "--json", "--no-extensions"])?;
+            let value = probe.receive()?;
+            Ok(Catalog {
+                models: crate::omp::models(&value),
+                ..Default::default()
+            })
+        }
         "codex" => {
             let (mut probe, _auth) = Probe::start(agent, project, &["app-server"])?;
             probe.rpc(1, "initialize", json!({"clientInfo":{"name":"oiagent","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}))?;

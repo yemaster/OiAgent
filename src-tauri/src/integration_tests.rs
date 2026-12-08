@@ -82,6 +82,108 @@ fn actual_process_stream_usage_and_persistence() {
 }
 
 #[test]
+#[cfg(unix)]
+fn omp_native_stream_resume_usage_and_error_lifecycle() {
+    use std::os::unix::fs::PermissionsExt;
+    let a = app();
+    let state = a.state::<AppState>();
+    let dir = tempfile::tempdir().unwrap();
+    let events = dir.path().join("events.jsonl");
+    let argv = dir.path().join("argv.txt");
+    let executable = dir.path().join("omp-fixture");
+    std::fs::write(
+        &events,
+        include_str!("../../tests/fixtures/omp-stream.jsonl"),
+    )
+    .unwrap();
+    std::fs::write(
+        &executable,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> {}\ncat {}\n",
+            shell_words::quote(argv.to_str().unwrap()),
+            shell_words::quote(events.to_str().unwrap())
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut fixture = agent("");
+    fixture.id = "omp-fixture".into();
+    fixture.kind = "omp".into();
+    fixture.executable = executable.to_string_lossy().into();
+    fixture.custom = false;
+    fixture.args.clear();
+    state.db.lock().unwrap().agents.push(fixture);
+    let mut request = input();
+    request.agent_id = "omp-fixture".into();
+    let task = runtime::create(&state, request, None).unwrap();
+    runtime::start(a.handle().clone(), task.id.clone()).unwrap();
+    let task = wait_task(&a, &task.id);
+    assert_eq!(task.status, "completed");
+    assert_eq!(task.session_id.as_deref(), Some("omp-fixture-session"));
+    assert_eq!(task.model, "fixture/fixture-model");
+    assert_eq!((task.usage.input, task.usage.output), (42, 9));
+    let context = task.context_usage.as_ref().unwrap();
+    assert_eq!(context.window, Some(64000));
+    assert_eq!(context.input, Some(42));
+    let detail = detail_inner(a.handle(), &task.id).unwrap();
+    let assistant: Vec<_> = detail
+        .messages
+        .iter()
+        .filter(|m| m.role == "assistant")
+        .collect();
+    let final_text: std::collections::HashMap<_, _> = assistant
+        .iter()
+        .map(|m| (m.stream_id.as_deref().unwrap(), m.text.as_str()))
+        .collect();
+    assert_eq!(final_text.len(), 3);
+    assert!(final_text.values().any(|text| *text == "stream output 3"));
+    assert!(assistant.iter().any(|m| m.delta));
+    assert!(detail.messages.iter().any(|m| m
+        .tool
+        .as_ref()
+        .is_some_and(|t| t["callId"] == "mcp-1" && t["state"] == "completed")));
+    followup::queue_inner(
+        a.handle().clone(),
+        task.id.clone(),
+        "Continue".into(),
+        "omp-fixture".into(),
+        "read-only".into(),
+        task.model.clone(),
+        None,
+        false,
+        None,
+    )
+    .unwrap();
+    let resumed = wait_task(&a, &task.id);
+    assert_eq!(resumed.status, "completed");
+    assert_eq!((resumed.usage.input, resumed.usage.output), (84, 18));
+    assert_eq!(resumed.context_usage.as_ref().unwrap().window, Some(64000));
+    assert!(std::fs::read_to_string(argv)
+        .unwrap()
+        .contains("--resume\nomp-fixture-session\n"));
+    // Some CLI versions still exit 0 on provider errors: the event is authoritative.
+    std::fs::write(events, "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"fixture failure\",\"content\":[]}}\n").unwrap();
+    followup::queue_inner(
+        a.handle().clone(),
+        task.id.clone(),
+        "Retry".into(),
+        "omp-fixture".into(),
+        "read-only".into(),
+        resumed.model,
+        None,
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(wait_task(&a, &task.id).status, "failed");
+    assert!(detail_inner(a.handle(), &task.id)
+        .unwrap()
+        .messages
+        .iter()
+        .any(|m| m.role == "system" && m.text == "fixture failure"));
+}
+
+#[test]
 fn attachments_survive_followup_dispatch_failure_and_restart() {
     let a = app();
     let state = a.state::<AppState>();
@@ -426,7 +528,8 @@ fn supervisor_plans_dispatches_and_reviews_with_local_mock_api() {
     mock.executable = script.to_string_lossy().into();
     state.db.lock().unwrap().agents.push(mock);
     *state.llm.lock().unwrap() = crate::llm_settings::LlmSettings::session(supervisor::LlmConfig {
-            agent_runner: None,
+        agent_runner: None,
+        api_format: Default::default(),
         base_url: format!("http://{address}/v1"),
         model: "mock-model".into(),
         api_key: String::new(),
@@ -493,7 +596,11 @@ fn followups_keep_task_identity_order_and_cumulative_usage() {
     state
         .update(&task.id, |t| {
             t.model = "resolved-model".into();
-            t.context_usage = Some(context_usage::ContextUsage { input: Some(4000), window: Some(200000), ..Default::default() });
+            t.context_usage = Some(context_usage::ContextUsage {
+                input: Some(4000),
+                window: Some(200000),
+                ..Default::default()
+            });
             t.queued_messages = vec![queued("second turn", "test"), queued("third turn", "test")]
         })
         .unwrap();
@@ -589,7 +696,10 @@ fn switching_agent_carries_context_but_not_launch_secrets_or_other_session() {
         .update(&task.id, |t| {
             t.status = "completed".into();
             t.session_id = Some("original-session".into());
-            t.context_usage = Some(context_usage::ContextUsage { input: Some(4000), ..Default::default() });
+            t.context_usage = Some(context_usage::ContextUsage {
+                input: Some(4000),
+                ..Default::default()
+            });
             t.extra_args = vec!["--original-agent-only".into()];
             t.sessions.push(AgentSession {
                 agent_id: "target".into(),
@@ -894,7 +1004,11 @@ fn shutdown_removes_background_services_after_agent_completion() {
     let task = runtime::create(&state, input(), None).unwrap();
     runtime::start(app.handle().clone(), task.id.clone()).unwrap();
     assert_eq!(wait_task(&app, &task.id).status, "completed");
-    let pid: u32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
+    let pid: u32 = std::fs::read_to_string(pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
     lifecycle::shutdown(app.handle()).unwrap();
     assert_process_exited(pid);
     // Cleanup is idempotent when Tauri subsequently emits RunEvent::Exit.
@@ -907,25 +1021,59 @@ fn shutdown_waits_for_terminal_and_background_jobs_that_ignore_hangup() {
     let app = app();
     let state = app.state::<AppState>();
     let pid_file = state.dir.join("terminal-background.pid");
-    let terminal = terminal::launch(app.handle().clone(), &state, state.dir.to_string_lossy().into(), format!(
-        "trap '' HUP; sleep 60 & echo $! > {}; wait", shell_words::quote(&pid_file.to_string_lossy())
-    )).unwrap();
+    let terminal = terminal::launch(
+        app.handle().clone(),
+        &state,
+        state.dir.to_string_lossy().into(),
+        format!(
+            "trap '' HUP; sleep 60 & echo $! > {}; wait",
+            shell_words::quote(&pid_file.to_string_lossy())
+        ),
+    )
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !pid_file.exists() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }
-    let pid: u32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
+    let pid: u32 = std::fs::read_to_string(pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
     lifecycle::shutdown(app.handle()).unwrap();
     assert_process_exited(pid);
-    assert_eq!(state.db.lock().unwrap().tasks.iter().find(|t| t.id == terminal.id).unwrap().status, "cancelled");
+    assert_eq!(
+        state
+            .db
+            .lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .find(|t| t.id == terminal.id)
+            .unwrap()
+            .status,
+        "cancelled"
+    );
 }
 
 #[cfg(unix)]
 fn assert_process_exited(pid: u32) {
     let mut system = sysinfo::System::new();
-    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing().without_tasks());
-    assert!(system.process(sysinfo::Pid::from_u32(pid)).is_none_or(|p| matches!(p.status(), sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead)), "process {pid} is still running");
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing().without_tasks(),
+    );
+    assert!(
+        system
+            .process(sysinfo::Pid::from_u32(pid))
+            .is_none_or(|p| matches!(
+                p.status(),
+                sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead
+            )),
+        "process {pid} is still running"
+    );
 }
 #[test]
 fn startup_discards_ai_assist_tasks_left_by_a_crash() {
@@ -936,6 +1084,12 @@ fn startup_discards_ai_assist_tasks_left_by_a_crash() {
     std::fs::write(state.log_path(&task.id), "{}\n").unwrap();
     state.save(&state.db.lock().unwrap()).unwrap();
     let restored = AppState::load(state.dir.clone()).unwrap();
-    assert!(!restored.db.lock().unwrap().tasks.iter().any(|t| t.id == task.id));
+    assert!(!restored
+        .db
+        .lock()
+        .unwrap()
+        .tasks
+        .iter()
+        .any(|t| t.id == task.id));
     assert!(!state.log_path(&task.id).exists());
 }

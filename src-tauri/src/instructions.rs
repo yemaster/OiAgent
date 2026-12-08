@@ -60,6 +60,7 @@ fn definitions(
             .unwrap_or_else(|| home.join(".qoder-cn")),
         "qwen" => home.join(".qwen"),
         "gemini" => home.join(".gemini"),
+        "omp" => crate::omp::config_root(home),
         "opencode" => roots
             .config
             .clone()
@@ -106,6 +107,7 @@ fn definitions(
             "默认上下文文件；自定义文件名请在原生设置中管理",
         )],
         "opencode" => vec![("AGENTS.md", "常用指令")],
+        "omp" => vec![("AGENTS.md", "Agent 指令")],
         _ => return Err("此 Agent 暂未适配指令文件，请从项目文件中编辑".into()),
     };
     Ok((base, files))

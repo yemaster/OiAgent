@@ -84,6 +84,7 @@ export function remotePermissions(kind: string) {
         "bypass_permissions",
         "yolo",
         ...(kind === "goose" ? ["auto"] : []),
+        ...(kind === "omp" ? ["default"] : []),
       ].includes(o.value),
   );
 }

@@ -24,6 +24,7 @@ export function orderedEfforts(values: string[]): string[] {
   const rank: Record<string, number> = {
     none: 0,
     disabled: 0,
+    off: 0,
     minimal: 1,
     low: 2,
     medium: 3,
@@ -46,6 +47,7 @@ export function supportsModelPicker(kind: string, custom?: boolean) {
       "qodercn",
       "gemini",
       "opencode",
+      "omp",
       "aider",
       "goose",
     ].includes(kind)
@@ -74,6 +76,18 @@ function optionKey(
         match[2].replace(/^["']|["']$/g, ""),
         paired,
       ];
+  }
+  if (
+    (kind === "claude" || kind === "omp") &&
+    (arg === (kind === "omp" ? "--thinking" : "--effort") ||
+      arg.startsWith(kind === "omp" ? "--thinking=" : "--effort="))
+  ) {
+    const flag = kind === "omp" ? "--thinking" : "--effort";
+    return [
+      "effort",
+      arg === flag ? next || "" : arg.slice(flag.length + 1),
+      arg === flag,
+    ];
   }
   if (kind === "qodercn") {
     const [flag, inline] = arg.split("=", 2);
@@ -122,6 +136,10 @@ export function applyModelOptions(
       );
     if (options.serviceTier)
       result.push("-c", `service_tier=${JSON.stringify(options.serviceTier)}`);
+  } else if (kind === "claude") {
+    if (options.effort) result.push("--effort", options.effort);
+  } else if (kind === "omp") {
+    if (options.effort) result.push("--thinking", options.effort);
   } else if (kind === "qodercn") {
     if (options.effort) result.push("--reasoning-effort", options.effort);
     if (options.contextWindow)

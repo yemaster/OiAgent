@@ -88,7 +88,12 @@ pub fn observe(task: &mut Task, v: &Value) {
                 .filter(|n| *n > 0)
                 .or(current.window);
         }
-    } else if ["claude", "qodercn"].contains(&task.agent_kind.as_str()) {
+    } else if ["claude", "qodercn", "omp"].contains(&task.agent_kind.as_str()) {
+        if task.agent_kind == "omp" {
+            current.window = num(v, "context_window")
+                .filter(|n| *n > 0)
+                .or(current.window);
+        }
         let usage = if typ == "assistant" {
             &v["message"]["usage"]
         } else if typ == "stream_event" && v["event"]["type"] == "message_start" {
@@ -287,7 +292,10 @@ mod tests {
             !crate::history::usage(&json!({"input_tokens":0,"output_tokens":0,"credits":0.12}))
                 .known
         );
-        observe(&mut t, &json!({"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0,"context_usage_ratio":0.35}}}}));
+        observe(
+            &mut t,
+            &json!({"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0,"context_usage_ratio":0.35}}}}),
+        );
         assert_eq!(t.context_usage.as_ref().unwrap().ratio, Some(0.35));
         observe(
             &mut t,

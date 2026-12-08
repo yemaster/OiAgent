@@ -22,6 +22,8 @@ import type { Agent } from "@/lib/types";
 const effortLabels: Record<string, string> = {
   none: "关闭",
   disabled: "关闭",
+  off: "关闭",
+  auto: "自动",
   minimal: "极低",
   low: "低",
   medium: "中",

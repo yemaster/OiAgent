@@ -58,6 +58,14 @@ export const agentCatalog: Record<
     resume: false,
     permissionLabel: "问答模式（不编辑文件）",
   },
+  omp: {
+    name: "Oh my pi",
+    icon: "omp",
+    history: false,
+    structured: true,
+    resume: true,
+    permissionLabel: "工具范围与原生审批策略（无文件沙箱）",
+  },
   goose: {
     name: "Goose",
     icon: "goose",

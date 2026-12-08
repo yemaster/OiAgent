@@ -12,6 +12,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("qodercn", "Qoder CLI CN"),
     ("gemini", "Gemini CLI"),
     ("opencode", "OpenCode"),
+    ("omp", "Oh my pi"),
     ("aider", "Aider"),
     ("goose", "Goose"),
 ];

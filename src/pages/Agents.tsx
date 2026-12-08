@@ -151,9 +151,15 @@ export function AgentsPage({
     if (
       a.available &&
       onInstructions &&
-      ["codex", "claude", "qwen", "gemini", "opencode", "qodercn"].includes(
-        a.kind,
-      )
+      [
+        "codex",
+        "claude",
+        "qwen",
+        "gemini",
+        "opencode",
+        "qodercn",
+        "omp",
+      ].includes(a.kind)
     ) {
       actions.push({
         label: "指令文件",

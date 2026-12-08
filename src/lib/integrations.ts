@@ -19,6 +19,7 @@ export const integrationKinds = [
   "qodercn",
   "gemini",
   "opencode",
+  "omp",
 ];
 export const emptyRevision =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -57,7 +58,7 @@ export function mcpTemplate(
   if (remote)
     return {
       [kind === "gemini" || kind === "qwen" ? "httpUrl" : "url"]: "",
-      ...(kind === "claude" ? { type: "http" } : {}),
+      ...(["claude", "omp"].includes(kind) ? { type: "http" } : {}),
     };
   return { command: "", args: [] };
 }

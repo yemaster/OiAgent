@@ -113,6 +113,7 @@ pub fn permission(kind: &str, value: &str) -> Result<String, String> {
         ("qwen", "workspace-write") => "auto-edit",
         ("gemini", "workspace-write") => "auto_edit",
         ("opencode", "workspace-write") => "build",
+        ("omp", "workspace-write") => "yolo",
         ("aider", "read-only") => "ask",
         ("aider", "workspace-write") => "code",
         ("goose", "read-only") => "chat",
@@ -140,6 +141,14 @@ pub fn permission(kind: &str, value: &str) -> Result<String, String> {
         "qwen" => &["plan", "default", "auto-edit", "yolo"],
         "gemini" => &["plan", "default", "auto_edit", "yolo"],
         "opencode" => &["plan", "build"],
+        "omp" => &[
+            "read-only",
+            "default",
+            "yolo",
+            "write",
+            "always-ask",
+            "always-ask-cached",
+        ],
         "aider" => &["ask", "code", "architect"],
         "goose" => &["chat", "approve", "auto"],
         _ => return Ok(value.into()),
@@ -162,7 +171,10 @@ pub fn validate(args: &[String], env: &BTreeMap<String, String>) -> Result<(), S
     Ok(())
 }
 pub fn resumable(kind: &str) -> bool {
-    ["codex", "claude", "qwen", "gemini", "opencode", "qodercn"].contains(&kind)
+    [
+        "codex", "claude", "qwen", "gemini", "opencode", "qodercn", "omp",
+    ]
+    .contains(&kind)
 }
 /// Interactive argv never goes through a shell. The CLI owns prompts and mouse input.
 pub fn tui_arguments(agent: &Agent, task: &Task) -> Result<Vec<String>, String> {
@@ -197,6 +209,12 @@ pub fn tui_arguments(agent: &Agent, task: &Task) -> Result<Vec<String>, String> 
                 a.extend(["--session".into(), id.clone()]);
             }
         }
+        "omp" => {
+            a.extend(crate::omp::permission_args(&mode));
+            if let Some(id) = &task.session_id {
+                a.extend(["--resume".into(), id.clone()]);
+            }
+        }
         "aider" => a.extend([
             "--chat-mode".into(),
             mode,
@@ -226,6 +244,34 @@ pub fn environment(
 pub fn validate_protocol(kind: &str, args: &[String]) -> Result<(), String> {
     if !crate::discovery::builtin(kind) {
         return Ok(());
+    }
+    if kind == "omp"
+        && args.iter().any(|arg| {
+            [
+                "--mode",
+                "--print",
+                "--continue",
+                "-c",
+                "-r",
+                "--restore",
+                "--fork",
+                "--session-dir",
+                "--no-session",
+                "--from-claude",
+                "--from-codex",
+                "--export",
+                "--tools",
+                "--no-tools",
+                "--auto-approve",
+                "--plan-yolo",
+                "--plan-yolo-into",
+                "--goal",
+                "--tui",
+            ]
+            .contains(&arg.split('=').next().unwrap_or(""))
+        })
+    {
+        return Err("此参数由任务的会话、权限和输出设置管理".into());
     }
     if kind == "qodercn"
         && args.iter().any(|a| {
