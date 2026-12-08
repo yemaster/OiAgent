@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import { ChevronRight, Copy, LoaderCircle, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContextActions } from "./ContextActions";
+import { HighlightedCode } from "./HighlightedCode";
 import { copyText } from "@/lib/clipboard";
 import { parseCommands } from "@/lib/commands";
 import { cleanCommandOutput } from "@/lib/sessionActivity";
@@ -124,8 +125,10 @@ export function CommandRecord({
                       </p>
                     )}
                     <pre className="whitespace-pre-wrap break-words text-foreground">
-                      {entry.shell === false ? "" : "$ "}
-                      {entry.command}
+                      <HighlightedCode
+                        text={`${entry.shell === false ? "" : "$ "}${entry.command}`}
+                        language={entry.shell === false ? "javascript" : "bash"}
+                      />
                     </pre>
                   </div>
                 ))}

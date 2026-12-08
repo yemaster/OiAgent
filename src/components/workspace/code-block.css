@@ -32,149 +32,149 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Theme: GitHub / GitHub Dark. Author: github.com; maintainer: @Hirse.
 */
 /* Syntax colors from highlight.js GitHub themes (BSD-3-Clause). */
-.conversation-code .hljs-doctag,
-.conversation-code .hljs-keyword,
-.conversation-code .hljs-meta .hljs-keyword,
-.conversation-code .hljs-template-tag,
-.conversation-code .hljs-template-variable,
-.conversation-code .hljs-type,
-.conversation-code .hljs-variable.language_ {
+.syntax-highlight .hljs-doctag,
+.syntax-highlight .hljs-keyword,
+.syntax-highlight .hljs-meta .hljs-keyword,
+.syntax-highlight .hljs-template-tag,
+.syntax-highlight .hljs-template-variable,
+.syntax-highlight .hljs-type,
+.syntax-highlight .hljs-variable.language_ {
   color: #d73a49;
 }
-.conversation-code .hljs-title,
-.conversation-code .hljs-title.class_,
-.conversation-code .hljs-title.class_.inherited__,
-.conversation-code .hljs-title.function_ {
+.syntax-highlight .hljs-title,
+.syntax-highlight .hljs-title.class_,
+.syntax-highlight .hljs-title.class_.inherited__,
+.syntax-highlight .hljs-title.function_ {
   color: #6f42c1;
 }
-.conversation-code .hljs-attr,
-.conversation-code .hljs-attribute,
-.conversation-code .hljs-literal,
-.conversation-code .hljs-meta,
-.conversation-code .hljs-number,
-.conversation-code .hljs-operator,
-.conversation-code .hljs-variable,
-.conversation-code .hljs-selector-attr,
-.conversation-code .hljs-selector-class,
-.conversation-code .hljs-selector-id {
+.syntax-highlight .hljs-attr,
+.syntax-highlight .hljs-attribute,
+.syntax-highlight .hljs-literal,
+.syntax-highlight .hljs-meta,
+.syntax-highlight .hljs-number,
+.syntax-highlight .hljs-operator,
+.syntax-highlight .hljs-variable,
+.syntax-highlight .hljs-selector-attr,
+.syntax-highlight .hljs-selector-class,
+.syntax-highlight .hljs-selector-id {
   color: #005cc5;
 }
-.conversation-code .hljs-regexp,
-.conversation-code .hljs-string,
-.conversation-code .hljs-meta .hljs-string {
+.syntax-highlight .hljs-regexp,
+.syntax-highlight .hljs-string,
+.syntax-highlight .hljs-meta .hljs-string {
   color: #032f62;
 }
-.conversation-code .hljs-built_in,
-.conversation-code .hljs-symbol {
+.syntax-highlight .hljs-built_in,
+.syntax-highlight .hljs-symbol {
   color: #e36209;
 }
-.conversation-code .hljs-comment,
-.conversation-code .hljs-code,
-.conversation-code .hljs-formula {
+.syntax-highlight .hljs-comment,
+.syntax-highlight .hljs-code,
+.syntax-highlight .hljs-formula {
   color: #6a737d;
 }
-.conversation-code .hljs-name,
-.conversation-code .hljs-quote,
-.conversation-code .hljs-selector-tag,
-.conversation-code .hljs-selector-pseudo {
+.syntax-highlight .hljs-name,
+.syntax-highlight .hljs-quote,
+.syntax-highlight .hljs-selector-tag,
+.syntax-highlight .hljs-selector-pseudo {
   color: #22863a;
 }
-.conversation-code .hljs-subst {
+.syntax-highlight .hljs-subst {
   color: #24292e;
 }
-.conversation-code .hljs-section {
+.syntax-highlight .hljs-section {
   color: #005cc5;
   font-weight: bold;
 }
-.conversation-code .hljs-bullet {
+.syntax-highlight .hljs-bullet {
   color: #735c0f;
 }
-.conversation-code .hljs-emphasis {
+.syntax-highlight .hljs-emphasis {
   color: #24292e;
   font-style: italic;
 }
-.conversation-code .hljs-strong {
+.syntax-highlight .hljs-strong {
   color: #24292e;
   font-weight: bold;
 }
-.conversation-code .hljs-addition {
+.syntax-highlight .hljs-addition {
   color: #22863a;
   background-color: #f0fff4;
 }
-.conversation-code .hljs-deletion {
+.syntax-highlight .hljs-deletion {
   color: #b31d28;
   background-color: #ffeef0;
 }
-.dark .conversation-code .hljs-doctag,
-.dark .conversation-code .hljs-keyword,
-.dark .conversation-code .hljs-meta .hljs-keyword,
-.dark .conversation-code .hljs-template-tag,
-.dark .conversation-code .hljs-template-variable,
-.dark .conversation-code .hljs-type,
-.dark .conversation-code .hljs-variable.language_ {
+.dark .syntax-highlight .hljs-doctag,
+.dark .syntax-highlight .hljs-keyword,
+.dark .syntax-highlight .hljs-meta .hljs-keyword,
+.dark .syntax-highlight .hljs-template-tag,
+.dark .syntax-highlight .hljs-template-variable,
+.dark .syntax-highlight .hljs-type,
+.dark .syntax-highlight .hljs-variable.language_ {
   color: #ff7b72;
 }
-.dark .conversation-code .hljs-title,
-.dark .conversation-code .hljs-title.class_,
-.dark .conversation-code .hljs-title.class_.inherited__,
-.dark .conversation-code .hljs-title.function_ {
+.dark .syntax-highlight .hljs-title,
+.dark .syntax-highlight .hljs-title.class_,
+.dark .syntax-highlight .hljs-title.class_.inherited__,
+.dark .syntax-highlight .hljs-title.function_ {
   color: #d2a8ff;
 }
-.dark .conversation-code .hljs-attr,
-.dark .conversation-code .hljs-attribute,
-.dark .conversation-code .hljs-literal,
-.dark .conversation-code .hljs-meta,
-.dark .conversation-code .hljs-number,
-.dark .conversation-code .hljs-operator,
-.dark .conversation-code .hljs-variable,
-.dark .conversation-code .hljs-selector-attr,
-.dark .conversation-code .hljs-selector-class,
-.dark .conversation-code .hljs-selector-id {
+.dark .syntax-highlight .hljs-attr,
+.dark .syntax-highlight .hljs-attribute,
+.dark .syntax-highlight .hljs-literal,
+.dark .syntax-highlight .hljs-meta,
+.dark .syntax-highlight .hljs-number,
+.dark .syntax-highlight .hljs-operator,
+.dark .syntax-highlight .hljs-variable,
+.dark .syntax-highlight .hljs-selector-attr,
+.dark .syntax-highlight .hljs-selector-class,
+.dark .syntax-highlight .hljs-selector-id {
   color: #79c0ff;
 }
-.dark .conversation-code .hljs-regexp,
-.dark .conversation-code .hljs-string,
-.dark .conversation-code .hljs-meta .hljs-string {
+.dark .syntax-highlight .hljs-regexp,
+.dark .syntax-highlight .hljs-string,
+.dark .syntax-highlight .hljs-meta .hljs-string {
   color: #a5d6ff;
 }
-.dark .conversation-code .hljs-built_in,
-.dark .conversation-code .hljs-symbol {
+.dark .syntax-highlight .hljs-built_in,
+.dark .syntax-highlight .hljs-symbol {
   color: #ffa657;
 }
-.dark .conversation-code .hljs-comment,
-.dark .conversation-code .hljs-code,
-.dark .conversation-code .hljs-formula {
+.dark .syntax-highlight .hljs-comment,
+.dark .syntax-highlight .hljs-code,
+.dark .syntax-highlight .hljs-formula {
   color: #8b949e;
 }
-.dark .conversation-code .hljs-name,
-.dark .conversation-code .hljs-quote,
-.dark .conversation-code .hljs-selector-tag,
-.dark .conversation-code .hljs-selector-pseudo {
+.dark .syntax-highlight .hljs-name,
+.dark .syntax-highlight .hljs-quote,
+.dark .syntax-highlight .hljs-selector-tag,
+.dark .syntax-highlight .hljs-selector-pseudo {
   color: #7ee787;
 }
-.dark .conversation-code .hljs-subst {
+.dark .syntax-highlight .hljs-subst {
   color: #c9d1d9;
 }
-.dark .conversation-code .hljs-section {
+.dark .syntax-highlight .hljs-section {
   color: #1f6feb;
   font-weight: bold;
 }
-.dark .conversation-code .hljs-bullet {
+.dark .syntax-highlight .hljs-bullet {
   color: #f2cc60;
 }
-.dark .conversation-code .hljs-emphasis {
+.dark .syntax-highlight .hljs-emphasis {
   color: #c9d1d9;
   font-style: italic;
 }
-.dark .conversation-code .hljs-strong {
+.dark .syntax-highlight .hljs-strong {
   color: #c9d1d9;
   font-weight: bold;
 }
-.dark .conversation-code .hljs-addition {
+.dark .syntax-highlight .hljs-addition {
   color: #aff5b4;
   background-color: #033a16;
 }
-.dark .conversation-code .hljs-deletion {
+.dark .syntax-highlight .hljs-deletion {
   color: #ffdcd7;
   background-color: #67060c;
 }

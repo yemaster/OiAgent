@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { CommandExecution } from "@/components/workspace/CommandRecord";
@@ -73,7 +73,44 @@ it("supports copying a collapsed command without rendering its output first", as
   ).not.toBeInTheDocument();
 });
 
-it("keeps unresolved scripts intact without inventing executed branches or adding explanatory prose", () => {
+it("highlights running shell commands without parsing output or changing copied source", async () => {
+  const user = userEvent.setup();
+  const command = 'echo "<script>$HOME</script>"\n# verify path\npwd';
+  const output = "<script>untrusted output</script>";
+  const runningTool = { ...tool, input: { cmd: command }, output };
+  const view = render(
+    <CommandExecution {...props} tool={runningTool} state="running" open />,
+  );
+  const region = screen.getByRole("region", { name: "命令执行详情" });
+  const code = region.querySelector("code")!;
+  await waitFor(() =>
+    expect(code.querySelector(".hljs-built_in")).toHaveTextContent("echo"),
+  );
+  expect(code.querySelector(".hljs-string")).not.toBeNull();
+  expect(code.querySelector(".hljs-variable")).toHaveTextContent("$HOME");
+  expect(code.textContent).toBe(`$ ${command}`);
+  expect(region.querySelector("script")).toBeNull();
+  expect(region.querySelectorAll("pre")[1].textContent).toBe(output);
+  expect(region.querySelectorAll("pre")[1].children).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "复制执行记录" }));
+  expect(await navigator.clipboard.readText()).toBe(`${command}\n\n${output}`);
+
+  const highlightedString = code.querySelector(".hljs-string");
+  view.rerender(
+    <CommandExecution
+      {...props}
+      tool={{ ...runningTool, output: `${output}\nnext line` }}
+      state="running"
+      open
+    />,
+  );
+  expect(region.querySelector(".hljs-string")).toBe(highlightedString);
+  expect(region.querySelectorAll("pre")[1].textContent).toBe(
+    `${output}\nnext line`,
+  );
+});
+
+it("keeps and highlights unresolved scripts without inventing executed branches or adding explanatory prose", async () => {
   const script =
     'if (shouldPublish) await tools.exec_command({cmd: "npm publish"});';
   render(
@@ -89,6 +126,13 @@ it("keeps unresolved scripts intact without inventing executed branches or addin
   expect(
     screen.queryByText(/静态|解析|条件调用|原始调用/),
   ).not.toBeInTheDocument();
+  const code = screen
+    .getByRole("region", { name: "命令执行详情" })
+    .querySelector("code")!;
+  await waitFor(() =>
+    expect(code.querySelector(".hljs-keyword")).toHaveTextContent("if"),
+  );
+  expect(code.textContent).toBe(script);
 });
 
 it("keeps per-command working directories and stderr for a batch", () => {
