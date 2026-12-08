@@ -4,29 +4,36 @@ import { ProjectFiles } from "@/components/workspace/ProjectFiles";
 import { call } from "@/lib/api";
 vi.mock("@/lib/api", () => ({ desktop: true, call: vi.fn() }));
 
-it("loads each section on demand and stops polling while it is collapsed", async () => {
+it("restores the file section toggle and polls files and Git only while each section is expanded", async () => {
   vi.useFakeTimers();
-  vi.mocked(call).mockImplementation(async (command) =>
-    command === "project_changes"
-      ? { git: true, files: [], truncated: false }
-      : { entries: [], truncated: false },
-  );
+  vi.mocked(call)
+    .mockReset()
+    .mockImplementation(async (command) =>
+      command === "project_changes"
+        ? { git: true, files: [], truncated: false }
+        : { entries: [], truncated: false },
+    );
   const view = render(
     <ProjectFiles project="/repo" version={0} onOpen={vi.fn()} />,
   );
   try {
     await act(async () => {});
-    expect(call).toHaveBeenCalledWith(
-      "project_files",
-      expect.objectContaining({ project: "/repo" }),
-    );
+    expect(
+      screen.queryByRole("textbox", { name: "查找项目文件" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("repo")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "文件", exact: true }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "显示隐藏文件" })).toBeVisible();
     expect(call).not.toHaveBeenCalledWith("project_changes", expect.anything());
-    fireEvent.click(screen.getByRole("button", { name: "文件", exact: true }));
-    vi.mocked(call).mockClear();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(16000);
+    fireEvent.click(screen.getByRole("button", { name: "显示隐藏文件" }));
+    await act(async () => {});
+    expect(call).toHaveBeenLastCalledWith("project_files", {
+      project: "/repo",
+      path: "",
+      hidden: true,
     });
-    expect(call).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: "Git 改动", exact: true }),
     );
@@ -42,13 +49,47 @@ it("loads each section on demand and stops polling while it is collapsed", async
     await act(async () => {
       await vi.advanceTimersByTimeAsync(16000);
     });
+    expect(call).not.toHaveBeenCalledWith("project_changes", expect.anything());
+    expect(call).not.toHaveBeenCalledWith(
+      "search_project_files",
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "刷新项目文件" }));
+    await act(async () => {});
+    expect(call).toHaveBeenLastCalledWith("project_files", {
+      project: "/repo",
+      path: "",
+      hidden: true,
+    });
+    expect(screen.getByRole("button", { name: "刷新项目文件" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "文件", exact: true }));
+    expect(
+      screen.getByRole("button", { name: "文件", exact: true }),
+    ).toHaveAttribute("aria-expanded", "false");
+    vi.mocked(call).mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16000);
+    });
     expect(call).not.toHaveBeenCalled();
+    // Git remains independently accessible while the file tree is collapsed.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Git 改动", exact: true }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000);
+    });
+    expect(call).toHaveBeenCalledWith("project_changes", expect.anything());
+    expect(call).not.toHaveBeenCalledWith("project_files", expect.anything());
     fireEvent.click(screen.getByRole("button", { name: "文件", exact: true }));
     await act(async () => {});
-    expect(call).toHaveBeenCalledWith(
-      "project_files",
-      expect.objectContaining({ project: "/repo" }),
-    );
+    expect(
+      screen.getByRole("button", { name: "文件", exact: true }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(call).toHaveBeenCalledWith("project_files", {
+      project: "/repo",
+      path: "",
+      hidden: true,
+    });
   } finally {
     view.unmount();
     vi.useRealTimers();

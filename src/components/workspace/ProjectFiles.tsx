@@ -1,5 +1,3 @@
-import { ContextActions } from "./ContextActions";
-import { systemFileActions } from "@/lib/systemFiles";
 import { FileContextMenu } from "./FileContextMenu";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDocumentVisible } from "@/hooks/useDocumentVisible";
@@ -25,7 +23,6 @@ import {
   type Changes,
   type Change,
 } from "@/lib/files";
-import { projectName } from "@/lib/types";
 
 export function ProjectFiles({
   project,
@@ -58,29 +55,6 @@ export function ProjectFiles({
   const [changes, setChanges] = useState<Changes>();
   const [changeError, setChangeError] = useState("");
   const [filter, setFilter] = useState("");
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{
-    query: string;
-    directory?: Directory;
-    error?: string;
-  }>();
-  useEffect(() => {
-    if (!polling || !desktop || !filesOpen || !query.trim()) return;
-    let alive = true;
-    const timer = setTimeout(() => {
-      void call<Directory>("search_project_files", { project, query, hidden })
-        .then((directory) => {
-          if (alive) setResults({ query, directory });
-        })
-        .catch((e) => {
-          if (alive) setResults({ query, error: String(e) });
-        });
-    }, 250);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [polling, project, query, hidden, filesOpen]);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const paths = ["", ...expanded].sort().join("\0");
@@ -112,7 +86,10 @@ export function ProjectFiles({
             );
         }
       }
-      if (alive) timer = setTimeout(() => void load(), 8000);
+      if (alive) {
+        setBusy(false);
+        timer = setTimeout(() => void load(), 8000);
+      }
     };
     void load();
     return () => {
@@ -291,45 +268,13 @@ export function ProjectFiles({
         label="项目文件"
         open={filesOpen}
         onOpenChange={setFilesOpen}
-        actions={
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="刷新项目文件"
-            disabled={busy || !desktop}
-            onClick={() => {
-              setBusy(true);
-              setRefresh((v) => v + 1);
-              setTimeout(() => setBusy(false), 500);
-            }}
-          >
-            <RefreshCw className={busy ? "animate-spin" : ""} />
-          </Button>
-        }
       >
-        <div className="flex items-center gap-1 px-3 pb-2">
-          <ContextActions actions={systemFileActions(project)}>
-            <span
-              className="min-w-0 flex-1 truncate text-xs font-medium"
-              title={project}
-            >
-              {projectName(project)}
-            </span>
-          </ContextActions>
-        </div>
         {!desktop ? (
           <p className="px-3 pb-3 text-xs text-muted-foreground">
             请在桌面版查看项目文件
           </p>
         ) : (
           <>
-            <Input
-              className="mx-2 mb-2 h-7 w-auto text-xs"
-              aria-label="查找项目文件"
-              placeholder="查找文件…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
             <div className="mb-1 flex items-center px-2">
               <Button
                 variant="ghost"
@@ -350,57 +295,24 @@ export function ProjectFiles({
               >
                 <ChevronsUp />
               </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="刷新项目文件"
+                disabled={busy || !desktop}
+                onClick={() => {
+                  setBusy(true);
+                  setRefresh((v) => v + 1);
+                }}
+              >
+                <RefreshCw className={busy ? "motion-safe:animate-spin" : ""} />
+              </Button>
             </div>
             <div
               className="min-h-0 flex-1 overflow-auto pb-4"
               aria-label="文件树"
             >
-              {query.trim() ? (
-                results?.query !== query ? (
-                  <p className="p-3 text-xs text-muted-foreground">查找中…</p>
-                ) : results.error ? (
-                  fileError(results.error, true, false)
-                ) : (
-                  <>
-                    {results.directory?.entries.map((entry) => (
-                      <FileContextMenu
-                        key={entry.path}
-                        project={project}
-                        path={entry.path}
-                        onOpen={onOpen}
-                        disabled={entry.symlink}
-                      >
-                        <Button
-                          variant="navigation"
-                          data-active={activePath === entry.path}
-                          aria-current={
-                            activePath === entry.path ? "location" : undefined
-                          }
-                          size="sm"
-                          className="h-auto w-full justify-start py-2 text-left text-xs"
-                          onClick={() => onOpen(project, entry.path)}
-                          title={entry.path}
-                        >
-                          <FileCode2 className="size-3.5 shrink-0" />
-                          <span className="min-w-0 truncate">{entry.path}</span>
-                        </Button>
-                      </FileContextMenu>
-                    ))}
-                    {!results.directory?.entries.length && (
-                      <p className="p-3 text-xs text-muted-foreground">
-                        没有匹配文件
-                      </p>
-                    )}
-                    {results.directory?.truncated && (
-                      <p className="px-3 text-xs text-muted-foreground">
-                        结果已截断，请缩小搜索范围
-                      </p>
-                    )}
-                  </>
-                )
-              ) : (
-                tree("")
-              )}
+              {tree("")}
             </div>
           </>
         )}

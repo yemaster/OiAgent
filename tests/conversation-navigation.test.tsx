@@ -20,19 +20,21 @@ function Harness({
   active?: boolean;
   mounted?: boolean;
 }) {
-  const nav = useConversationNavigation(rows, active);
+  const {
+    jump,
+    latest,
+    attachScroll,
+    onScroll,
+    items: visible,
+  } = useConversationNavigation(rows, active);
   return (
     <>
-      <button onClick={() => nav.jump("m100")}>jump</button>
-      <button onClick={nav.latest}>latest</button>
+      <button onClick={() => jump("m100")}>jump</button>
+      <button onClick={latest}>latest</button>
       {mounted && (
-        <div
-          aria-label="messages"
-          ref={nav.attachScroll}
-          onScroll={nav.onScroll}
-        >
+        <div aria-label="messages" ref={attachScroll} onScroll={onScroll}>
           <div>
-            {nav.items.map((item) => (
+            {visible.map((item) => (
               <div key={item.key} data-conversation-key={item.key}>
                 {item.key}
               </div>
@@ -200,4 +202,133 @@ it("pages in both directions without retaining the full DOM and freezes history 
   }
   expect(screen.getByText("new")).toBeInTheDocument();
   expect(el.querySelectorAll("[data-conversation-key]")).toHaveLength(80);
+});
+
+it("keeps the visible message at the same offset when disk paging renumbers message keys", () => {
+  const older = items.slice(0, 50);
+  const recent = items
+    .slice(100, 150)
+    .map((item, i) => ({ ...item, key: `m${i}` }));
+  const loadOlder = vi.fn();
+  function HistoryHarness({
+    rows,
+    version,
+  }: {
+    rows: TranscriptItem[];
+    version: number;
+  }) {
+    const {
+      attachScroll,
+      onScroll,
+      items: visible,
+    } = useConversationNavigation(rows, true, false, {
+      hasOlder: true,
+      loading: false,
+      error: "",
+      version,
+      loadOlder,
+    });
+    return (
+      <div aria-label="paged" ref={attachScroll} onScroll={onScroll}>
+        <div>
+          {visible.map((item) => (
+            <div key={item.key} data-conversation-key={item.key}>
+              {item.key}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  const geometry = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const parent = this.closest('[aria-label="paged"]');
+      const index =
+        parent && this.hasAttribute("data-conversation-key")
+          ? Array.from(
+              parent.querySelectorAll("[data-conversation-key]"),
+            ).indexOf(this)
+          : -1;
+      const top = index >= 0 ? index * 30 - parent!.scrollTop : 0;
+      return {
+        top,
+        bottom: top + 30,
+        left: 0,
+        right: 100,
+        width: 100,
+        height: 30,
+        x: 0,
+        y: top,
+        toJSON() {},
+      };
+    });
+  const view = render(<HistoryHarness rows={recent} version={0} />);
+  const el = screen.getByLabelText("paged");
+  Object.defineProperties(el, {
+    scrollHeight: {
+      configurable: true,
+      get: () => el.querySelectorAll("[data-conversation-key]").length * 30,
+    },
+    clientHeight: { configurable: true, value: 300 },
+  });
+  el.scrollTop = 20;
+  fireEvent.scroll(el);
+  expect(loadOlder).toHaveBeenCalledOnce();
+  const before = el
+    .querySelector('[data-conversation-key="m0"]')!
+    .getBoundingClientRect().top;
+  view.rerender(
+    <HistoryHarness
+      rows={[...older, ...recent].map((item, i) => ({ ...item, key: `m${i}` }))}
+      version={1}
+    />,
+  );
+  expect(
+    el.querySelector('[data-conversation-key="m50"]')!.getBoundingClientRect()
+      .top,
+  ).toBe(before);
+  expect(
+    el.querySelectorAll("[data-conversation-key]").length,
+  ).toBeLessThanOrEqual(160);
+  geometry.mockRestore();
+});
+
+it("keeps a short loaded history visible when the beginning and end both fit in the viewport", () => {
+  const onLatest = vi.fn();
+  function ShortHistory() {
+    const {
+      attachScroll,
+      onScroll,
+      items: visible,
+    } = useConversationNavigation(items.slice(0, 2), true, false, {
+      hasOlder: false,
+      browsing: true,
+      loading: false,
+      error: "",
+      version: 0,
+      onLatest,
+      loadOlder: vi.fn(),
+    });
+    return (
+      <div aria-label="short-history" ref={attachScroll} onScroll={onScroll}>
+        {visible.map((item) => (
+          <div key={item.key} data-conversation-key={item.key}>
+            {item.key}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  render(<ShortHistory />);
+  const el = screen.getByLabelText("short-history");
+  Object.defineProperties(el, {
+    scrollHeight: { configurable: true, value: 60 },
+    clientHeight: { configurable: true, value: 300 },
+  });
+  el.scrollTop = 0;
+  fireEvent.scroll(el);
+  fireEvent.scroll(el);
+  expect(onLatest).not.toHaveBeenCalled();
+  expect(screen.getByText("m0")).toBeInTheDocument();
 });

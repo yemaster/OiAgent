@@ -1,7 +1,9 @@
 import { useShortcuts, matchesShortcut } from "@/lib/shortcuts";
 import type { ExtensionTab } from "@/lib/extensions/types";
 import { ExtensionIcon } from "@/components/extensions/ExtensionIcon";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { motion } from "motion/react";
+import { SelectionHighlight } from "./SelectionHighlight";
 import { useTabOrder } from "@/hooks/useTabOrder";
 import { TabDrag, DraggableTab } from "./TabDrag";
 import { systemFileActions } from "@/lib/systemFiles";
@@ -19,8 +21,8 @@ import {
   Folder,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AgentIcon, StatusBadge } from "./shared";
-import type { Task } from "@/lib/types";
+import { AgentIcon, StatusIcon } from "./shared";
+import { statusLabels, type Task } from "@/lib/types";
 import { dirtyFile, type OpenFile } from "@/lib/files";
 import type { SplitSide } from "@/lib/editorGroups";
 import { cn } from "@/lib/utils";
@@ -78,6 +80,15 @@ export function TaskTabs({
   onCloseMany?: (tabs: TabLocation[]) => void;
 }) {
   const shortcuts = useShortcuts();
+  // Each split pane owns its highlight; switching panes must not move it across groups.
+  const highlightId = useId();
+  const activeBackground = (
+    <SelectionHighlight
+      id={highlightId}
+      selection={`${selectedView ?? ""}:${selectedFile ?? ""}:${selected ?? ""}`}
+      className="z-0 bg-muted/80"
+    />
+  );
   const items = [
     ...(pageTab
       ? [
@@ -104,7 +115,7 @@ export function TaskTabs({
       view: undefined as ExtensionTab | undefined,
       page: false,
       title: t.title,
-      tooltip: `${t.title} · ${t.deviceName || "本机"}`,
+      tooltip: `${t.title} · ${statusLabels[t.status]} · ${t.deviceName || "本机"}`,
       active: !selectedView && !selectedFile && selected === t.id,
       task: t,
       file: undefined as OpenFile | undefined,
@@ -150,6 +161,7 @@ export function TaskTabs({
     byKey.has(key),
   );
   const tabs = order.map((key) => byKey.get(key)!);
+  const compact = tabs.length > 6;
   const closeable = tabs.filter((t) => !t.page);
   const [announcement, setAnnouncement] = useState("");
   const controls = tabs.map((t) => ({
@@ -214,24 +226,37 @@ export function TaskTabs({
         ) : null;
       }}
     >
-      <div className="flex min-w-0 shrink-0 border-b border-border/60 bg-muted/55">
-        <div
+      <div className="flex min-w-0 shrink-0 bg-card">
+        <motion.div
           ref={scrollContainer}
+          layoutScroll
           data-workspace-tabs
           role="tablist"
           aria-label="打开的任务与文件"
-          className="flex min-w-0 flex-initial overflow-x-auto"
+          className={cn(
+            "isolate flex min-w-0 flex-initial items-center overflow-x-auto p-1",
+            compact ? "gap-0.5" : "gap-1",
+          )}
         >
           {tabs.map((t, index) => (
-            <DraggableTab key={t.key} id={t.key}>
+            <DraggableTab
+              key={t.key}
+              id={t.key}
+              className={cn(
+                "shrink min-w-28 max-w-52 basis-52",
+                !t.task && "basis-auto min-w-24",
+                t.page && "max-w-48",
+                t.active && "min-w-36",
+              )}
+            >
               {(handle) =>
                 t.page ? (
                   <div
                     className={cn(
-                      "flex shrink-0 items-center border-r border-border/35",
+                      "group/tab relative flex w-full min-w-0 items-center rounded-md transition-colors",
                       t.active
-                        ? "bg-card shadow-[inset_0_2px_0_var(--primary)]"
-                        : "bg-transparent",
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:bg-muted/45 hover:text-foreground",
                     )}
                     onAuxClick={(e) => {
                       if (e.button === 1 && pageTab?.onClose) {
@@ -240,6 +265,7 @@ export function TaskTabs({
                       }
                     }}
                   >
+                    {t.active && activeBackground}
                     <button
                       {...handle}
                       role="tab"
@@ -249,10 +275,10 @@ export function TaskTabs({
                       aria-selected={t.active}
                       tabIndex={t.active ? 0 : -1}
                       className={cn(
-                        "flex h-10 max-w-56 min-w-36 touch-none select-none shrink-0 items-center gap-2 px-3 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        "relative z-10 flex h-7 min-w-0 flex-1 touch-none select-none items-center gap-1.5 rounded-md px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         t.active
                           ? "bg-transparent text-foreground"
-                          : "bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                          : "bg-transparent text-muted-foreground group-hover/tab:text-foreground",
                       )}
                       onClick={t.select}
                       onKeyDown={(e) => {
@@ -274,7 +300,7 @@ export function TaskTabs({
                       <Button
                         size="icon-xs"
                         variant="ghost"
-                        className="mr-1"
+                        className="relative z-10 mr-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 [@media(hover:none)]:opacity-100"
                         aria-label={`退出项目：${t.title}`}
                         title="退出项目"
                         onClick={t.close}
@@ -362,11 +388,10 @@ export function TaskTabs({
                   >
                     <div
                       className={cn(
-                        "flex shrink-0 items-center border-r border-border/35 pr-1",
-                        t.task ? "w-64" : "max-w-60",
+                        "group/tab relative flex w-full min-w-0 items-center rounded-md pr-0.5 transition-colors",
                         t.active
-                          ? "bg-card shadow-[inset_0_2px_0_var(--primary)]"
-                          : "text-muted-foreground hover:bg-muted/70",
+                          ? "text-foreground"
+                          : "text-muted-foreground hover:bg-muted/45 hover:text-foreground",
                       )}
                       onAuxClick={(e) => {
                         if (e.button === 1) {
@@ -375,6 +400,7 @@ export function TaskTabs({
                         }
                       }}
                     >
+                      {t.active && activeBackground}
                       <button
                         {...handle}
                         role="tab"
@@ -390,7 +416,10 @@ export function TaskTabs({
                             ? 0
                             : -1
                         }
-                        className="flex h-10 min-w-0 touch-none select-none flex-1 items-center gap-2 px-3 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className={cn(
+                          "relative z-10 flex h-7 min-w-0 touch-none select-none flex-1 items-center rounded-md text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          compact ? "gap-1 px-1.5" : "gap-1.5 px-2.5",
+                        )}
                         title={t.tooltip}
                         onClick={t.select}
                         onKeyDown={(e) => {
@@ -418,12 +447,9 @@ export function TaskTabs({
                           {t.file?.mode === "diff" ? " · 改动" : ""}
                         </span>
                         {t.task && (
-                          <StatusBadge
+                          <StatusIcon
                             status={t.task.status}
-                            terminal={
-                              t.task.source === "terminal" ||
-                              !!t.task.terminalId
-                            }
+                            offline={t.task.deviceOnline === false}
                           />
                         )}
                         {t.file && dirtyFile(t.file) && (
@@ -436,6 +462,7 @@ export function TaskTabs({
                       <Button
                         size="icon-xs"
                         variant="ghost"
+                        className="relative z-10 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 [@media(hover:none)]:opacity-100"
                         aria-label={`关闭标签：${t.title}`}
                         title={
                           t.task
@@ -454,7 +481,7 @@ export function TaskTabs({
               }
             </DraggableTab>
           ))}
-        </div>
+        </motion.div>
         <span role="status" aria-live="polite" className="sr-only">
           {announcement}
         </span>

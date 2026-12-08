@@ -108,7 +108,7 @@ export function TabDrag({
           <div
             aria-hidden="true"
             style={{ width }}
-            className="flex h-10 cursor-grabbing items-center gap-2 border bg-background px-3 text-xs text-foreground shadow-md"
+            className="flex h-7 cursor-grabbing items-center gap-1.5 rounded-md border border-border/60 bg-card px-2.5 text-xs text-foreground shadow-sm"
           >
             {preview(active)}
           </div>

@@ -45,6 +45,17 @@ export function useSidebarWidth() {
     origin.current = null;
     setDragging(false);
   };
+  function positionIndicator(event: PointerEvent<HTMLDivElement>) {
+    const element = event.currentTarget;
+    const bounds = element.getBoundingClientRect();
+    const inset = Math.min(32, bounds.height / 2);
+    const y = Math.max(
+      inset,
+      Math.min(bounds.height - inset, event.clientY - bounds.top),
+    );
+    // Hover updates only this CSS variable; it does not rerender the task tree.
+    element.style.setProperty("--sidebar-handle-y", `${y}px`);
+  }
   return {
     width,
     dragging,
@@ -57,10 +68,13 @@ export function useSidebarWidth() {
       "aria-valuemax": max,
       "aria-valuenow": width,
       "aria-valuetext": `${width} 像素`,
+      "data-dragging": dragging,
       title: "拖动调整宽度，双击恢复默认",
+      onPointerEnter: positionIndicator,
       onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
         if (event.button !== 0) return;
         event.preventDefault();
+        positionIndicator(event);
         origin.current = {
           x: event.clientX,
           width:
@@ -71,6 +85,7 @@ export function useSidebarWidth() {
         setDragging(true);
       },
       onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+        positionIndicator(event);
         if (origin.current)
           setWidth(
             clamp(origin.current.width + event.clientX - origin.current.x),

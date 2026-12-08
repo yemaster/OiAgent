@@ -10,17 +10,46 @@ it("keeps the saved sidebar width across sections and restores the last workspac
   const view = render(<App />);
   await screen.findByRole("heading", { name: "当前任务" });
   const sidebar = screen.getByRole("complementary", { name: "侧边导航" });
-  expect(sidebar.style.width).toBe("280px");
+  expect(
+    screen.getByRole("separator", { name: "调整侧边栏宽度" }),
+  ).toHaveAttribute("aria-valuenow", "280");
   const handle = screen.getByRole("separator", { name: "调整侧边栏宽度" });
+  vi.spyOn(handle, "getBoundingClientRect").mockReturnValue({
+    top: 100,
+    height: 600,
+    left: 348,
+    width: 8,
+    bottom: 700,
+    right: 356,
+    x: 348,
+    y: 100,
+    toJSON: () => ({}),
+  });
+  fireEvent.pointerEnter(handle, { clientY: 330 });
+  expect(handle.style.getPropertyValue("--sidebar-handle-y")).toBe("230px");
+  expect(handle.parentElement).toBe(sidebar.parentElement);
+  expect(sidebar.parentElement).not.toHaveClass("overflow-hidden");
   fireEvent.keyDown(handle, { key: "ArrowRight" });
-  expect(sidebar.style.width).toBe("296px");
+  expect(
+    screen.getByRole("separator", { name: "调整侧边栏宽度" }),
+  ).toHaveAttribute("aria-valuenow", "296");
   // Pointer dragging follows the same separator and persists its result.
   const capture = vi.fn();
   handle.setPointerCapture = capture;
-  fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 352 });
-  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 392 });
+  fireEvent.pointerDown(handle, {
+    button: 0,
+    pointerId: 1,
+    clientX: 352,
+    clientY: 350,
+  });
+  expect(handle).toHaveAttribute("data-dragging", "true");
+  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 392, clientY: 365 });
+  expect(handle.style.getPropertyValue("--sidebar-handle-y")).toBe("265px");
   fireEvent.pointerUp(handle, { pointerId: 1 });
-  expect(sidebar.style.width).toBe("336px");
+  expect(handle).toHaveAttribute("data-dragging", "false");
+  expect(
+    screen.getByRole("separator", { name: "调整侧边栏宽度" }),
+  ).toHaveAttribute("aria-valuenow", "336");
   await user.click(
     within(sidebar).getByRole("button", { name: "历史记录", exact: true }),
   );
@@ -30,17 +59,21 @@ it("keeps the saved sidebar width across sections and restores the last workspac
     rail.getByRole("button", { name: "Agent 程序", exact: true }),
   );
   await screen.findByRole("heading", { name: "Agent 程序" });
-  expect(sidebar.style.width).toBe("336px");
+  expect(
+    screen.getByRole("separator", { name: "调整侧边栏宽度" }),
+  ).toHaveAttribute("aria-valuenow", "336");
   await user.click(rail.getByRole("button", { name: "工作台", exact: true }));
   await screen.findByRole("heading", { name: "历史记录" });
-  expect(sidebar.style.width).toBe("336px");
+  expect(
+    screen.getByRole("separator", { name: "调整侧边栏宽度" }),
+  ).toHaveAttribute("aria-valuenow", "336");
   expect(screen.queryByText("所有记录保存在本机")).not.toBeInTheDocument();
   view.unmount();
   render(<App />);
   await screen.findByRole("heading", { name: "历史记录" });
   expect(
-    screen.getByRole("complementary", { name: "侧边导航" }).style.width,
-  ).toBe("336px");
+    screen.getByRole("separator", { name: "调整侧边栏宽度" }),
+  ).toHaveAttribute("aria-valuenow", "336");
   localStorage.removeItem("oiagent-sidebar-width");
 });
 
@@ -94,17 +127,21 @@ it("keeps project navigation available and returns from project settings to that
       sidebar.getByRole("region", { name: "项目列表" }),
     ) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  const files = within(fileSection);
   expect(
-    files.getByRole("button", { name: "文件", exact: true }),
+    within(fileSection).getByRole("button", { name: "文件", exact: true }),
   ).toHaveAttribute("aria-expanded", "true");
+  await user.click(
+    within(fileSection).getByRole("button", { name: "文件", exact: true }),
+  );
   expect(
-    sidebar.getByRole("button", { name: "atlas-web", exact: true }),
-  ).toBeVisible();
-  await user.click(files.getByRole("button", { name: "文件", exact: true }));
-  expect(
-    files.getByRole("button", { name: "文件", exact: true }),
+    within(fileSection).getByRole("button", { name: "文件", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
+  expect(
+    sidebar.getByRole("button", { name: "任务", exact: true }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await user.click(
+    within(fileSection).getByRole("button", { name: "文件", exact: true }),
+  );
   expect(
     sidebar.getByRole("button", { name: "atlas-web", exact: true }),
   ).toBeVisible();
@@ -112,10 +149,7 @@ it("keeps project navigation available and returns from project settings to that
   expect(
     sidebar.getByRole("button", { name: "任务", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
-  await user.click(files.getByRole("button", { name: "文件", exact: true }));
-  expect(
-    files.getByRole("button", { name: "文件", exact: true }),
-  ).toHaveAttribute("aria-expanded", "true");
+  expect(fileSection).toBeVisible();
   await user.click(sidebar.getByRole("button", { name: "任务", exact: true }));
   await user.click(screen.getByRole("button", { name: "项目设置" }));
   await user.click(screen.getByRole("menuitem", { name: "项目指令" }));

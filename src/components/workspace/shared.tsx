@@ -29,13 +29,23 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { statusLabels, type Status } from "@/lib/types";
-export function StatusBadge({
+export function StatusIcon({
   status,
-  terminal = false,
+  className,
+  offline = false,
 }: {
   status: Status;
-  terminal?: boolean;
+  className?: string;
+  offline?: boolean;
 }) {
+  if (offline)
+    return (
+      <CirclePause
+        role="img"
+        aria-label="设备未连接"
+        className={cn("size-3 shrink-0 text-muted-foreground", className)}
+      />
+    );
   const icons = {
     running: LoaderCircle,
     stopping: LoaderCircle,
@@ -48,6 +58,30 @@ export function StatusBadge({
     imported: Archive,
   };
   const Icon = icons[status];
+  return (
+    <Icon
+      role="img"
+      aria-label={statusLabels[status]}
+      className={cn(
+        "size-3 shrink-0",
+        (status === "running" || status === "stopping") &&
+          "text-blue-600 dark:text-blue-400 motion-safe:animate-spin",
+        status === "waiting" && "text-amber-600 dark:text-amber-400",
+        status === "completed" && "text-emerald-600 dark:text-emerald-400",
+        (status === "failed" || status === "interrupted") &&
+          "text-red-600 dark:text-red-400",
+        className,
+      )}
+    />
+  );
+}
+export function StatusBadge({
+  status,
+  terminal = false,
+}: {
+  status: Status;
+  terminal?: boolean;
+}) {
   return (
     <Badge
       variant="secondary"
@@ -62,13 +96,7 @@ export function StatusBadge({
         status === "failed" && "text-red-700 dark:text-red-300",
       )}
     >
-      <Icon
-        className={cn(
-          "size-3",
-          (status === "running" || status === "stopping") &&
-            "motion-safe:animate-spin",
-        )}
-      />
+      <StatusIcon status={status} />
       {terminal && status === "running" ? "终端运行中" : statusLabels[status]}
     </Badge>
   );
@@ -102,6 +130,7 @@ export function AgentIcon({
             "size-4 object-contain",
             ["codex", "opencode", "goose", "qodercn"].includes(kind) &&
               "dark:invert",
+            kind === "omp" && "rounded-sm bg-neutral-900 p-0.5",
           )}
         />
       ) : (

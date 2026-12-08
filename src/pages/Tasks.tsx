@@ -1,5 +1,6 @@
 import { projectGroup } from "@/lib/temporaryProjects";
 import { compareTaskRecency } from "@/lib/taskState";
+import { taskGroup } from "@/lib/taskNavigation";
 import { preloadTaskDetail } from "@/lib/preloadTaskDetail";
 import {
   ProjectMenu,
@@ -140,19 +141,19 @@ export function TaskRows({
 }) {
   const { marks } = useOrganization();
   return (
-    <div className="divide-y border-y bg-card">
+    <div className="space-y-1">
       {tasks.map((t) => (
         <TaskContextMenu key={t.id} task={t} onOpen={onOpen}>
-          <div className="group/item flex items-center gap-1 pr-3">
+          <div className="group/item flex items-center gap-1 rounded-lg pr-2 transition-colors hover:bg-muted/60 focus-within:bg-muted/60">
             <ArchiveCheckbox task={t} />
             <button
               aria-label={`打开会话：${t.title}`}
               onPointerEnter={preloadTaskDetail}
               onFocus={preloadTaskDetail}
               onClick={() => onOpen(t)}
-              className="flex min-w-0 flex-1 items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-ring"
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
             >
-              <AgentIcon kind={t.agentKind} className="hidden sm:inline-flex" />
+              <AgentIcon kind={t.agentKind} className="size-6" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <MarkIndicator mark={marks[taskMarkKey(t)]} />
@@ -167,18 +168,12 @@ export function TaskRows({
                   {t.preview || agentNames[t.agentKind]}
                 </div>
               </div>
-              {t.usage.known && (
-                <span className="hidden w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground lg:block">
-                  {compact(tokens(t))} tokens
-                </span>
-              )}
               <span className="hidden w-20 shrink-0 text-right text-xs text-muted-foreground lg:block">
                 {relativeTime(t.updatedAt)}
               </span>
               <div className="ml-2">
                 <StatusBadge status={t.status} />
               </div>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
             </button>
             <TaskActions task={t} />
           </div>
@@ -273,6 +268,14 @@ export function TasksPage({
   const [status, setStatus] = useState("all");
   const [view, setView] = useState("list");
   const [limit, setLimit] = useState(30);
+  const taskScope = JSON.stringify([query, project, agent, status, device]);
+  const [groupLimits, setGroupLimits] = useState<{
+    scope: string;
+    values: Record<string, number>;
+  }>({ scope: taskScope, values: {} });
+  if (groupLimits.scope !== taskScope) {
+    setGroupLimits({ scope: taskScope, values: {} });
+  }
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (history) return;
@@ -301,12 +304,22 @@ export function TasksPage({
           .filter((t) =>
             history
               ? !isActive(t) && (archived ? t.archived : !t.archived)
-              : !t.archived && (hasFilters || isActive(t)),
+              : !t.archived &&
+                (hasFilters ||
+                  isActive(t) ||
+                  (taskGroup(t) === "attention" &&
+                    Date.parse(t.updatedAt) >= now - 24 * 60 * 60 * 1000)),
           ),
         query,
         "all",
         agent,
-        status,
+        status === "attention" || status === "running" ? "all" : status,
+      ).filter((task) =>
+        status === "attention"
+          ? taskGroup(task) === "attention"
+          : status === "running"
+            ? taskGroup(task) === "working"
+            : true,
       ),
     [
       snapshot.tasks,
@@ -319,10 +332,11 @@ export function TasksPage({
       agent,
       status,
       device,
+      now,
     ],
   );
   const active = filtered
-    .filter(isActive)
+    .filter((task) => isActive(task) || taskGroup(task) === "attention")
     .sort(
       (a, b) =>
         Number(pinned(b)) - Number(pinned(a)) ||
@@ -330,7 +344,7 @@ export function TasksPage({
         compareTaskRecency(a, b),
     );
   const recent = filtered
-    .filter((t) => !isActive(t))
+    .filter((t) => !isActive(t) && (history || taskGroup(t) !== "attention"))
     .sort(
       (a, b) =>
         Number(pinned(b)) - Number(pinned(a)) ||
@@ -497,6 +511,7 @@ export function TasksPage({
                     { value: "all", label: "全部状态" },
                     ...(!history
                       ? [
+                          { value: "attention", label: "待处理" },
                           { value: "waiting", label: "等待操作" },
                           { value: "running", label: "进行中" },
                           { value: "queued", label: "待启动" },
@@ -528,18 +543,53 @@ export function TasksPage({
           )}
         </div>
         {!history && (
+          <div
+            role="group"
+            aria-label="任务状态快捷筛选"
+            className="mb-5 flex flex-wrap gap-1"
+          >
+            {[
+              ["all", "全部"],
+              ["attention", "待处理"],
+              ["running", "进行中"],
+              ["queued", "待启动"],
+            ].map(([value, label]) => (
+              <Button
+                key={value}
+                variant="ghost"
+                size="sm"
+                aria-pressed={status === value}
+                className="h-8 rounded-lg px-3 text-xs text-muted-foreground aria-pressed:bg-secondary aria-pressed:text-foreground"
+                onClick={() => {
+                  setStatus(value);
+                  setLimit(30);
+                }}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
+        {!history && (
           <section className="mb-8">
             {active.length ? (
               <div className="space-y-6">
                 {(
                   [
-                    ["waiting", "等待操作"],
-                    ["running", "进行中"],
+                    ["attention", "待处理"],
+                    ["working", "进行中"],
                     ["queued", "待启动"],
                   ] as const
                 ).map(([value, label]) => {
-                  const tasks = active.filter((task) => task.status === value);
+                  const tasks = active.filter(
+                    (task) => taskGroup(task) === value,
+                  );
                   if (!tasks.length) return null;
+                  const groupLimit =
+                    groupLimits.scope === taskScope
+                      ? groupLimits.values[value] || 30
+                      : 30;
+                  const visible = tasks.slice(0, groupLimit);
                   return (
                     <section key={value} aria-label={label}>
                       <h2 className="mb-3 flex items-center gap-2 text-sm font-medium">
@@ -550,7 +600,7 @@ export function TasksPage({
                       </h2>
                       {view === "grid" ? (
                         <div className="grid grid-cols-1 gap-3 min-[1050px]:grid-cols-2 min-[1550px]:grid-cols-3">
-                          {tasks.map((task) => (
+                          {visible.map((task) => (
                             <TaskCard
                               key={task.id}
                               task={task}
@@ -559,7 +609,25 @@ export function TasksPage({
                           ))}
                         </div>
                       ) : (
-                        <TaskRows tasks={tasks} onOpen={onOpen} showProject />
+                        <TaskRows tasks={visible} onOpen={onOpen} showProject />
+                      )}
+                      {tasks.length > groupLimit && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="mt-2 w-full text-muted-foreground"
+                          onClick={() =>
+                            setGroupLimits((old) => ({
+                              scope: taskScope,
+                              values: {
+                                ...(old.scope === taskScope ? old.values : {}),
+                                [value]: groupLimit + 30,
+                              },
+                            }))
+                          }
+                        >
+                          显示更多（还剩 {tasks.length - groupLimit} 条）
+                        </Button>
                       )}
                     </section>
                   );
@@ -594,51 +662,46 @@ export function TasksPage({
                 <ChevronRight className="size-3.5" />
               </Button>
             </div>
-            <div className="grid grid-cols-1 gap-3 min-[1050px]:grid-cols-2 min-[1550px]:grid-cols-3">
-              {justCompleted.map((task) => (
-                <TaskCard key={task.id} task={task} onOpen={onOpen} />
-              ))}
-            </div>
+            {view === "grid" ? (
+              <div className="grid grid-cols-1 gap-3 min-[1050px]:grid-cols-2 min-[1550px]:grid-cols-3">
+                {justCompleted.map((task) => (
+                  <TaskCard key={task.id} task={task} onOpen={onOpen} />
+                ))}
+              </div>
+            ) : (
+              <TaskRows tasks={justCompleted} onOpen={onOpen} showProject />
+            )}
           </section>
         )}
         {!history && !hasFilters && (
           <nav
             aria-label="任务快捷入口"
-            className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+            className="flex flex-wrap items-center gap-2 border-t pt-4"
           >
-            {[
-              {
-                title: "任务列表",
-                hint: "查看历史任务",
-                icon: List,
-                onClick: onHistory,
-              },
-              {
-                title: "用量统计",
-                hint: "任务数与 Token 用量",
-                icon: ChartNoAxesCombined,
-                onClick: onStats,
-              },
-            ].map(({ title, hint, icon: Icon, onClick }) => (
-              <Button
-                key={title}
-                variant="outline"
-                onClick={onClick}
-                className="group h-auto justify-start gap-3 rounded-xl px-4 py-4 text-left whitespace-normal shadow-none hover:bg-muted/50"
-              >
-                <Icon className="size-5 text-muted-foreground" />
-                <span className="min-w-0 space-y-1">
-                  <span className="block text-sm font-medium">{title}</span>
-                  <span className="block text-xs font-normal text-muted-foreground">
-                    {hint}
-                  </span>
-                </span>
-                <ChevronRight className="ml-auto size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none motion-reduce:transition-none" />
-              </Button>
-            ))}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onHistory}
+              className="text-muted-foreground"
+            >
+              <List className="size-3.5" />
+              历史任务
+              <ChevronRight className="size-3" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onStats}
+              className="text-muted-foreground"
+            >
+              <ChartNoAxesCombined className="size-3.5" />
+              用量统计
+              <ChevronRight className="size-3" />
+            </Button>
           </nav>
         )}
-        {(history || hasFilters) && (
+        {(history ||
+          (hasFilters && (status === "all" || recent.length > 0))) && (
           <section aria-label={history ? "项目会话" : "历史任务"}>
             <SectionHeading count={recent.length}>
               {history ? "项目会话" : "历史任务"}

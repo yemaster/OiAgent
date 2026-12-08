@@ -1,3 +1,4 @@
+import { WorkspaceSearch } from "@/components/workspace/WorkspaceSearch";
 import { ProjectTerminal } from "@/components/workspace/ProjectTerminal";
 import {
   readWorkspaceSession,
@@ -23,7 +24,6 @@ import { dirtyFile, imageFile } from "@/lib/files";
 import { ImageEditorContext } from "@/lib/imageEditor";
 import { ProjectImageDialog } from "@/components/workspace/ImageDialog";
 import { useExtensions } from "@/hooks/useExtensions";
-import { ExtensionIcon } from "@/components/extensions/ExtensionIcon";
 import { useWorkspaceOrganization } from "@/hooks/useWorkspaceOrganization";
 import { OrganizationContext, projectMarkKey } from "@/lib/organization";
 import { useSchedules } from "@/hooks/useSchedules";
@@ -89,15 +89,12 @@ import {
   ChevronRight,
   ChevronLeft,
   RefreshCw,
-  Command,
-  ArrowUpRight,
   AlertCircle,
   Menu,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import {
@@ -109,12 +106,11 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { IconButton, StatusBadge } from "@/components/workspace/shared";
+import { IconButton } from "@/components/workspace/shared";
 import { useRemoteDevices } from "@/hooks/useRemoteDevices";
 import { call, desktop, pickDirectory } from "@/lib/api";
 import {
   projectName,
-  filterTasks,
   isActive,
   type Snapshot,
   type Task,
@@ -311,6 +307,7 @@ function WorkspaceApp() {
   const [llmDraft, setLlmDraft] = useState<LlmDraft>(() => ({
     url: localStorage.getItem("oiagent-api-url") || "",
     model: localStorage.getItem("oiagent-api-model") || "",
+    apiFormat: localStorage.getItem("oiagent-api-format") === "responses" ? "responses" : "chatCompletions",
     key: "",
   }));
   const [returnToDraft, setReturnToDraft] = useState<Page | null>(null);
@@ -318,7 +315,6 @@ function WorkspaceApp() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const [autoRefresh, setAuto] = useState(
     localStorage.getItem("oiagent-refresh") !== "false",
   );
@@ -1354,7 +1350,7 @@ function WorkspaceApp() {
       aria-label="页面导航栏"
       data-tauri-drag-region
       className={cn(
-        "flex h-12 min-w-0 shrink-0 items-center gap-2 border-b border-border/50 bg-card px-3 [&_button]:h-8",
+        "flex h-12 min-w-0 shrink-0 items-center gap-2 bg-card px-3 [&_button]:h-8",
         desktop && !macDesktop && "pr-0",
       )}
     >
@@ -1591,7 +1587,7 @@ function WorkspaceApp() {
                 onPointerDownCapture={() => setStartupResolved(true)}
                 onKeyDownCapture={() => setStartupResolved(true)}
                 tabIndex={-1}
-                className="m-2 ml-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card outline-none"
+                className="relative z-0 m-2 ml-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card shadow-workspace outline-none"
               >
                 {workspaceHeader}
                 {error && (
@@ -2114,6 +2110,10 @@ function WorkspaceApp() {
                                 onCreated={created}
                                 draft={draft}
                                 onDraftChange={setDraft}
+                                onWorkflowCreate={(definition, project) => {
+                                  workflows.open(definition, project);
+                                  navigate("workflow-edit");
+                                }}
                                 onSettings={(value) =>
                                   leaveDraft("settings-llm", value)
                                 }
@@ -2309,6 +2309,7 @@ function WorkspaceApp() {
               terminalOpen={!!terminalProject && projectTerminalOpen}
               onTerminal={() => setProjectTerminalOpen((open) => !open)}
               activeCount={active.length}
+              agents={localSnapshot.agents}
               availableAgents={
                 localSnapshot.agents.filter((agent) => agent.available).length
               }
@@ -2365,93 +2366,24 @@ function WorkspaceApp() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
-          <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
-            <DialogContent className="max-h-[80vh] overflow-hidden p-0 sm:max-w-xl">
-              <DialogHeader className="px-5 pt-5">
-                <DialogTitle className="flex items-center gap-2 text-sm">
-                  <Command className="size-4" />
-                  搜索工作区
-                </DialogTitle>
-                <DialogDescription className="sr-only">
-                  搜索任务名称、预览和项目目录
-                </DialogDescription>
-              </DialogHeader>
-              <div className="px-5">
-                <Input
-                  autoFocus
-                  aria-label="全局搜索"
-                  placeholder="搜索任务、项目或插件命令…"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
-              <div className="max-h-96 overflow-auto px-2 pb-3">
-                {extensions.items
-                  .filter((p) => p.enabled)
-                  .flatMap((p) =>
-                    p.manifest.contributes.commands
-                      .filter((c) =>
-                        `${c.title} ${p.manifest.name}`
-                          .toLowerCase()
-                          .includes(query.toLowerCase()),
-                      )
-                      .map((c) => (
-                        <button
-                          key={`${p.manifest.id}:${c.id}`}
-                          className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-muted"
-                          onClick={() => openExtension(p.manifest.id, c.view)}
-                        >
-                          <ExtensionIcon
-                            name={
-                              p.manifest.contributes.views.find(
-                                (v) => v.id === c.view,
-                              )?.icon
-                            }
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm">{c.title}</span>
-                            <span className="text-xs text-muted-foreground">
-                              {p.manifest.name} · 插件命令
-                            </span>
-                          </span>
-                        </button>
-                      )),
-                  )}
-                {filterTasks(snapshot.tasks, query)
-                  .slice(0, 40)
-                  .map((t) => (
-                    <button
-                      key={t.id}
-                      className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-muted"
-                      onClick={() => open(t)}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm">{t.title}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {projectName(t.project)}
-                        </p>
-                      </div>
-                      <StatusBadge status={t.status} />
-                      <ArrowUpRight className="size-3.5 text-muted-foreground" />
-                    </button>
-                  ))}
-                {!filterTasks(snapshot.tasks, query).length &&
-                  !extensions.items.some(
-                    (p) =>
-                      p.enabled &&
-                      p.manifest.contributes.commands.some((c) =>
-                        `${c.title} ${p.manifest.name}`
-                          .toLowerCase()
-                          .includes(query.toLowerCase()),
-                      ),
-                  ) && (
-                    <p className="py-8 text-center text-sm text-muted-foreground">
-                      没有找到匹配的任务
-                    </p>
-                  )}
-              </div>
-            </DialogContent>
-          </Dialog>
+          <WorkspaceSearch
+            open={searchOpen}
+            tasks={snapshot.tasks}
+            projects={snapshot.projects}
+            extensions={extensions.items}
+            onOpenChange={setSearchOpen}
+            onOpenTask={open}
+            onProject={(path) => {
+              setProject(path);
+              navigate("tasks");
+            }}
+            onNavigate={(page) => {
+              if (page !== "new") setProject("all");
+              navigate(page);
+            }}
+            onAddProject={() => void addProject()}
+            onExtension={openExtension}
+          />
           <Dialog
             open={!!fileWorkspace.closing}
             onOpenChange={(open) => {

@@ -207,7 +207,6 @@ function DropZone({
 
 function GroupView({
   group,
-  focused,
   tabs,
   onTarget,
   onSelect,
@@ -215,7 +214,6 @@ function GroupView({
   onMerge,
 }: {
   group: EditorGroup;
-  focused: boolean;
   tabs: TabsProps;
   onTarget: (id: string, node: HTMLDivElement | null) => void;
   onSelect: (key: string) => void;
@@ -247,11 +245,7 @@ function GroupView({
       <div
         ref={headerDrop}
         data-editor-header
-        className={cn(
-          "shrink-0",
-          onMerge && "border-t",
-          focused ? "border-border/60" : "border-transparent",
-        )}
+        className="shrink-0"
       >
         <TaskTabs
           {...tabs}
@@ -376,7 +370,6 @@ export function EditorWorkspace({
         <GroupView
           key={node.id}
           group={node}
-          focused={layout.focused === node.id}
           tabs={tabs}
           onTarget={onTarget}
           onSelect={onSelect}
