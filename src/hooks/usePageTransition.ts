@@ -2,7 +2,10 @@ import { useLayoutEffect, useRef } from "react";
 import { useReducedMotion } from "motion/react";
 
 /** Animate the existing viewport, never remount editors or live terminals. */
-export function usePageTransition(location: string) {
+export function usePageTransition(
+  location: string,
+  kind: "page" | "sidebar" = "page",
+) {
   const scope = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
   const previous = useRef(location);
@@ -16,12 +19,17 @@ export function usePageTransition(location: string) {
     // inline-style residue, or completion callbacks racing the next navigation.
     const animation = element.animate(
       [
-        { opacity: 0.7, transform: "translateY(3px)" },
-        { opacity: 1, transform: "translateY(0)" },
+        {
+          opacity: kind === "sidebar" ? 0.85 : 0.7,
+          transform: kind === "sidebar" ? "translateX(6px)" : "translateY(3px)",
+        },
+        { opacity: 1, transform: "translate(0)" },
       ],
-      { duration: 160, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      kind === "sidebar"
+        ? { duration: 280, easing: "cubic-bezier(0.7, 0, 0.2, 1)" }
+        : { duration: 160, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
     );
     return () => animation.cancel();
-  }, [location, reducedMotion]);
+  }, [location, kind, reducedMotion]);
   return scope;
 }

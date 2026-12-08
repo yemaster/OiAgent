@@ -11,13 +11,15 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useThemeTransition } from "@/hooks/useThemeTransition";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { accentChoices, useAppearance } from "@/lib/appearance";
 import { Choice } from "./shared";
 import { cn } from "@/lib/utils";
 export function AppearanceSettings() {
-  const { theme, resolvedTheme, setTheme } = useTheme();
+  const { theme, resolvedTheme } = useTheme();
+  const setTheme = useThemeTransition();
   const mode = resolvedTheme === "dark" ? "dark" : "light";
   const {
     accent,
@@ -76,7 +78,7 @@ export function AppearanceSettings() {
                 主题色
               </p>
               <p className="mt-1.5 text-xs text-muted-foreground">
-                用于主要按钮和焦点。
+                用于主要按钮、导航选中态和焦点。
               </p>
             </div>
             <div

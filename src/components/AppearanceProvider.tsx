@@ -120,7 +120,6 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       storageKey="oiagent-theme"
       defaultTheme="system"
       enableSystem
-      disableTransitionOnChange
     >
       <AppearanceValues>{children}</AppearanceValues>
     </ThemeProvider>

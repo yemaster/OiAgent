@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { Accent } from "./appearance";
 export type Surface = "background" | "navigation" | "sidebar";
 export type ColorMode = "light" | "dark";
 export type SurfaceColors = Record<ColorMode, Partial<Record<Surface, string>>>;
@@ -33,7 +34,10 @@ export function textForBackground(hex: string) {
   // Choose the higher-contrast black/white text, including mid-tone custom colors.
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000000" : "#ffffff";
 }
-export function surfaceTokens(color?: string): CSSProperties {
+export function surfaceTokens(
+  color?: string,
+  accent: Accent = "neutral",
+): CSSProperties {
   if (!validColor(color)) return {};
   const text = textForBackground(color);
   const dark = text === "#ffffff";
@@ -41,6 +45,10 @@ export function surfaceTokens(color?: string): CSSProperties {
   const hover = `color-mix(in srgb, ${text} ${dark ? 7 : 4}%, ${color})`;
   const active = `color-mix(in srgb, ${text} ${dark ? 12 : 8}%, ${color})`;
   const border = `color-mix(in srgb, ${text} ${dark ? 12 : 8}%, ${color})`;
+  // A surface owns its background/contrast, not the user's accent palette.
+  // Keep neutral selections legible on custom backgrounds; colored selections
+  // resolve the shared theme tokens so light/dark changes propagate as well.
+  const accented = accent !== "neutral";
   return {
     "--background": color,
     "--foreground": text,
@@ -52,10 +60,14 @@ export function surfaceTokens(color?: string): CSSProperties {
     "--sidebar-foreground": text,
     "--sidebar-icon": `color-mix(in srgb, ${text} ${dark ? 60 : 52}%, ${color})`,
     "--sidebar-border": border,
-    "--sidebar-accent": active,
+    "--sidebar-accent": accented
+      ? `color-mix(in srgb, var(--primary) 12%, ${color})`
+      : active,
     "--sidebar-accent-foreground": text,
-    "--sidebar-primary": text,
-    "--sidebar-primary-foreground": color,
+    "--sidebar-primary": accented ? "var(--primary)" : text,
+    "--sidebar-primary-foreground": accented
+      ? "var(--primary-foreground)"
+      : color,
     "--muted": hover,
     "--muted-foreground": muted,
     "--accent": active,
