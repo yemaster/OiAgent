@@ -88,7 +88,8 @@ mod tests {
         });
         let result = optimize(
             &LlmConfig {
-            agent_runner: None,
+                agent_runner: None,
+                api_format: Default::default(),
                 base_url: format!("http://{address}/v1"),
                 model: "configured-model".into(),
                 api_key: "test-only".into(),
@@ -106,6 +107,7 @@ mod tests {
     fn validates_input_before_network() {
         let config = LlmConfig {
             agent_runner: None,
+            api_format: Default::default(),
             base_url: "http://127.0.0.1:1".into(),
             model: "test".into(),
             api_key: String::new(),

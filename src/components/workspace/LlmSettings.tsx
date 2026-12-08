@@ -14,13 +14,15 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { SectionHeading } from "./shared";
+import { Choice, SectionHeading } from "./shared";
 import { call, desktop } from "@/lib/api";
 
+type ApiFormat = "chatCompletions" | "responses";
 export interface LlmDraft {
   url: string;
   model: string;
   key: string;
+  apiFormat?: ApiFormat;
   edited?: boolean;
 }
 export function LlmSettings({
@@ -35,6 +37,7 @@ export function LlmSettings({
     baseUrl?: string;
     model?: string;
     hasKey?: boolean;
+    apiFormat?: ApiFormat;
   }>({ configured: false });
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -47,11 +50,13 @@ export function LlmSettings({
         url: r.baseUrl || "",
         model: r.model || "",
         key: "",
+        apiFormat: r.apiFormat || "chatCompletions",
         edited: false,
       };
       onChange(next);
       localStorage.setItem("oiagent-api-url", next.url);
       localStorage.setItem("oiagent-api-model", next.model);
+      localStorage.setItem("oiagent-api-format", next.apiFormat);
     }
   });
   useEffect(() => {
@@ -76,15 +81,23 @@ export function LlmSettings({
     try {
       setError("");
       const saved = await call<typeof status>("configure_llm", {
-        config: { baseUrl: value.url, model: value.model, apiKey: value.key },
+        config: {
+          baseUrl: value.url,
+          model: value.model,
+          apiKey: value.key,
+          apiFormat: value.apiFormat || "chatCompletions",
+        },
       });
       localStorage.setItem("oiagent-api-url", saved.baseUrl || value.url);
       localStorage.setItem("oiagent-api-model", saved.model || value.model);
+      const apiFormat = saved.apiFormat || value.apiFormat || "chatCompletions";
+      localStorage.setItem("oiagent-api-format", apiFormat);
       setStatus(saved);
       onChange({
         url: saved.baseUrl || value.url,
         model: saved.model || value.model,
         key: "",
+        apiFormat,
         edited: false,
       });
       if (test) {
@@ -113,10 +126,29 @@ export function LlmSettings({
           ) : undefined
         }
       >
-        Prompt 优化与工作流
+        API 配置
       </SectionHeading>
       <Card className="gap-0 rounded-lg py-0 shadow-none">
         <CardContent className="space-y-5 p-6">
+          <div className="flex items-center justify-between gap-4">
+            <Label>API 格式</Label>
+            <Choice
+              label="API 格式"
+              value={value.apiFormat || "chatCompletions"}
+              disabled={busy || loading}
+              options={[
+                { value: "chatCompletions", label: "Chat Completions" },
+                { value: "responses", label: "OpenAI Responses" },
+              ]}
+              onChange={(apiFormat) =>
+                onChange({
+                  ...value,
+                  apiFormat: apiFormat as ApiFormat,
+                  edited: true,
+                })
+              }
+            />
+          </div>
           <div className="space-y-2">
             <Label htmlFor="api-url">API Base URL</Label>
             <Input
@@ -129,7 +161,11 @@ export function LlmSettings({
               }
             />
             <p className="text-xs text-muted-foreground">
-              支持兼容 Chat Completions 的服务，地址包含 /v1 等 API 前缀。
+              地址包含 /v1 等 API 前缀，无需附加{" "}
+              {value.apiFormat === "responses"
+                ? "/responses"
+                : "/chat/completions"}
+              。
             </p>
           </div>
           <div className="grid gap-5 sm:grid-cols-2">
@@ -239,7 +275,14 @@ export function LlmSettings({
                   await call("clear_llm");
                   localStorage.removeItem("oiagent-api-url");
                   localStorage.removeItem("oiagent-api-model");
-                  onChange({ url: "", model: "", key: "", edited: false });
+                  localStorage.removeItem("oiagent-api-format");
+                  onChange({
+                    url: "",
+                    model: "",
+                    key: "",
+                    apiFormat: "chatCompletions",
+                    edited: false,
+                  });
                   setStatus({ configured: false });
                   setRemoving(false);
                   setError("");

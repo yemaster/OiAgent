@@ -37,7 +37,12 @@ it("restores metadata and uses an empty password field to retain the encrypted k
   );
   await user.click(screen.getByRole("button", { name: "保存配置" }));
   expect(call).toHaveBeenCalledWith("configure_llm", {
-    config: { baseUrl: saved.baseUrl, model: saved.model, apiKey: "" },
+    config: {
+      baseUrl: saved.baseUrl,
+      model: saved.model,
+      apiKey: "",
+      apiFormat: "chatCompletions",
+    },
   });
   expect(call).not.toHaveBeenCalledWith("test_llm");
 });
@@ -48,6 +53,7 @@ it("does not overwrite unsaved API edits when returning to settings", async () =
         url: "https://draft.example/v1",
         model: "draft-model",
         key: "",
+        apiFormat: "responses",
         edited: true,
       }}
     />,
@@ -59,6 +65,53 @@ it("does not overwrite unsaved API edits when returning to settings", async () =
     "https://draft.example/v1",
   );
   expect(screen.getByLabelText("模型")).toHaveValue("draft-model");
+  expect(screen.getByRole("combobox", { name: "API 格式" })).toHaveTextContent(
+    "OpenAI Responses",
+  );
+});
+it("restores Responses, saves a protocol change before testing, and clears it on removal", async () => {
+  const user = userEvent.setup();
+  vi.mocked(call).mockImplementation(async (command, args) => {
+    if (command === "llm_status") return { ...saved, apiFormat: "responses" };
+    if (command === "configure_llm")
+      return {
+        ...saved,
+        apiFormat: (args as { config: { apiFormat: string } }).config.apiFormat,
+      };
+    return undefined;
+  });
+  render(<Fixture />);
+  const format = screen.getByRole("combobox", { name: "API 格式" });
+  await waitFor(() => expect(format).toHaveTextContent("OpenAI Responses"));
+  expect(localStorage.getItem("oiagent-api-format")).toBe("responses");
+  await user.click(screen.getByRole("button", { name: "测试连接" }));
+  await waitFor(() => expect(call).toHaveBeenCalledWith("test_llm"));
+  expect(call).toHaveBeenCalledWith("configure_llm", {
+    config: {
+      baseUrl: saved.baseUrl,
+      model: saved.model,
+      apiKey: "",
+      apiFormat: "responses",
+    },
+  });
+  const commands = vi.mocked(call).mock.calls.map(([command]) => command);
+  expect(commands.indexOf("configure_llm")).toBeLessThan(
+    commands.indexOf("test_llm"),
+  );
+  await user.click(format);
+  await user.click(
+    screen.getByRole("option", { name: "Chat Completions", exact: true }),
+  );
+  await user.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() =>
+    expect(localStorage.getItem("oiagent-api-format")).toBe("chatCompletions"),
+  );
+  expect(screen.getByLabelText("API Key")).toHaveValue("");
+  await user.click(screen.getByRole("button", { name: "移除配置" }));
+  await user.click(screen.getByRole("button", { name: "移除", exact: true }));
+  await waitFor(() =>
+    expect(localStorage.getItem("oiagent-api-format")).toBeNull(),
+  );
 });
 it("keeps entered secrets after failed secure storage and clears fields only after successful deletion", async () => {
   const user = userEvent.setup();

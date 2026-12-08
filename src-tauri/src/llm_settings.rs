@@ -1,5 +1,8 @@
 use crate::local_secret_store::Entry;
-use crate::{store::AppState, supervisor::LlmConfig};
+use crate::{
+    store::AppState,
+    supervisor::{ApiFormat, LlmConfig},
+};
 use serde::Serialize;
 use std::path::Path;
 use tauri::Manager;
@@ -16,6 +19,7 @@ pub struct LlmStatus {
     base_url: String,
     model: String,
     has_key: bool,
+    api_format: ApiFormat,
 }
 fn normalize(mut config: LlmConfig) -> Result<LlmConfig, String> {
     let url = reqwest::Url::parse(config.base_url.trim()).map_err(|_| "API 地址无效")?;
@@ -100,6 +104,11 @@ impl LlmSettings {
                 .map(|c| c.model.clone())
                 .unwrap_or_default(),
             has_key: self.config.as_ref().is_some_and(|c| !c.api_key.is_empty()),
+            api_format: self
+                .config
+                .as_ref()
+                .map(|c| c.api_format)
+                .unwrap_or_default(),
         }
     }
     #[cfg(test)]
@@ -116,6 +125,9 @@ pub fn config(state: &AppState) -> Result<LlmConfig, String> {
     if !source.agent_id.is_empty() {
         return crate::ai_backend::config(state, source);
     }
+    api_config(state)
+}
+pub(crate) fn api_config(state: &AppState) -> Result<LlmConfig, String> {
     let mut stored = state.llm.lock().unwrap();
     if !stored.loaded {
         stored.load(&state.dir)?;
@@ -143,6 +155,7 @@ pub async fn llm_status(
                 configured: crate::ai_backend::config(&state, source).is_ok(),
                 base_url: String::new(),
                 has_key: false,
+                api_format: ApiFormat::default(),
             });
         }
         let mut stored = state.llm.lock().unwrap();
@@ -182,6 +195,7 @@ mod tests {
     fn sample(key: &str) -> LlmConfig {
         LlmConfig {
             agent_runner: None,
+            api_format: Default::default(),
             base_url: "https://provider.example/v1/".into(),
             model: "test-model".into(),
             api_key: key.into(),
@@ -209,6 +223,32 @@ mod tests {
         let mut after_delete = LlmSettings::default();
         after_delete.load(&entry).unwrap();
         assert!(!after_delete.status().configured);
+    }
+    #[test]
+    fn restores_legacy_chat_config_and_persists_responses_without_losing_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let entry = temp.path().canonicalize().unwrap();
+        Entry::Llm.save(&entry, br#"{"baseUrl":"https://provider.example/v1","model":"old-model","apiKey":"legacy-secret"}"#).unwrap();
+        let mut stored = LlmSettings::default();
+        stored.load(&entry).unwrap();
+        assert_eq!(
+            stored.config.as_ref().unwrap().api_format,
+            ApiFormat::ChatCompletions
+        );
+        let mut updated = sample("");
+        updated.api_format = ApiFormat::Responses;
+        let status = stored.save(&entry, updated).unwrap();
+        assert_eq!(status.api_format, ApiFormat::Responses);
+        assert!(status.has_key);
+        let mut restarted = LlmSettings::default();
+        restarted.load(&entry).unwrap();
+        let config = restarted.config.as_ref().unwrap();
+        assert_eq!(config.api_format, ApiFormat::Responses);
+        assert_eq!(config.api_key, "legacy-secret");
+        let status = serde_json::to_string(&restarted.status()).unwrap();
+        assert!(status.contains("\"apiFormat\":\"responses\""));
+        assert!(!status.contains("legacy-secret"));
+        assert!(serde_json::from_str::<LlmConfig>(r#"{"baseUrl":"https://provider.example/v1","model":"old-model","apiKey":"","apiFormat":"unknown"}"#).is_err());
     }
     #[test]
     fn failed_write_keeps_memory_and_persistent_config_unchanged() {

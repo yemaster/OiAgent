@@ -236,6 +236,7 @@ mod integration {
         state.db.lock().unwrap().title_mode = TitleMode::Every;
         *state.llm.lock().unwrap() = crate::llm_settings::LlmSettings::session(LlmConfig {
             agent_runner: None,
+            api_format: Default::default(),
             base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
             model: "test".into(),
             api_key: "test".into(),
