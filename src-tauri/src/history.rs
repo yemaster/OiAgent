@@ -337,13 +337,13 @@ pub(crate) fn parse_detail(
     kind: &str,
     recent: bool,
     indexed: &Task,
-) -> Result<(Task, Vec<Message>, bool), String> {
+) -> Result<(Task, Vec<Message>, bool, Vec<u64>), String> {
     if !recent {
-        return parse_file(path, kind, true).map(|(task, messages)| (task, messages, false));
+        return parse_file(path, kind, true).map(|(task, messages)| (task, messages, false, vec![]));
     }
     let task = indexed.clone();
-    let (messages, truncated) = crate::detail_window::read(path, Some(kind));
-    Ok((task, messages, truncated))
+    let (messages, truncated, offsets) = crate::detail_window::read_snapshot(path, Some(kind),true);
+    Ok((task, messages, truncated, offsets))
 }
 #[derive(Serialize, Deserialize)]
 struct CacheEntry {

@@ -198,6 +198,8 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDetail {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<crate::history_page::Position>,
     pub truncated: bool,
     pub revision: String,
     pub task: Task,

@@ -1,11 +1,15 @@
 import { Channel } from "@tauri-apps/api/core";
 import { call } from "./api";
-import type { Message } from "./types";
+import type { HistoryPosition, Message } from "./types";
 
-export type OutputSnapshot = { messages: Message[]; truncated: boolean };
+export type OutputSnapshot = {
+  messages: Message[];
+  truncated: boolean;
+  history?: HistoryPosition | null;
+};
 export type OutputEvent =
   | ({ type: "snapshot" } & OutputSnapshot)
-  | { type: "record"; message: Message };
+  | { type: "record"; message: Message; offset?: number };
 
 const MAX_ROWS = 500;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -20,6 +24,8 @@ function identity(message: Message) {
 export function createOutputBuffer() {
   let rows: Message[] = [];
   let sizes: number[] = [];
+  let offsets: number[] = [];
+  let source: string | undefined;
   let bytes = 0;
   let truncated = false;
   const positions = new Map<string, number>();
@@ -39,19 +45,22 @@ export function createOutputBuffer() {
     if (removed) {
       rows = rows.slice(removed);
       sizes = sizes.slice(removed);
+      offsets = offsets.slice(removed);
       index();
     }
   }
   return {
     reset(snapshot: OutputSnapshot) {
       rows = snapshot.messages.slice();
+      source = snapshot.history?.source;
+      offsets = snapshot.history?.offsets.slice() || [];
       sizes = rows.map((row) => JSON.stringify(row).length * 2);
       bytes = sizes.reduce((sum, size) => sum + size, 0);
       truncated = snapshot.truncated;
       index();
       trim();
     },
-    push(row: Message) {
+    push(row: Message, offset?: number) {
       const key = identity(row);
       let i = key === undefined ? undefined : positions.get(key);
       const last = rows.at(-1);
@@ -71,6 +80,7 @@ export function createOutputBuffer() {
       if (i === undefined) {
         if (key !== undefined) positions.set(key, rows.length);
         rows.push(row);
+        offsets.push(offset ?? 0);
         sizes.push(size);
         bytes += size;
       } else {
@@ -95,7 +105,11 @@ export function createOutputBuffer() {
       trim();
     },
     snapshot(): OutputSnapshot {
-      return { messages: rows.slice(), truncated };
+      return {
+        messages: rows.slice(),
+        truncated,
+        ...(source ? { history: { source, offsets: offsets.slice() } } : {}),
+      };
     },
   };
 }
@@ -121,7 +135,7 @@ export function createTaskOutput(
     if (event.type === "snapshot") {
       buffer.reset(event);
       ready = true;
-    } else if (ready) buffer.push(event.message);
+    } else if (ready) buffer.push(event.message, event.offset);
     else return;
     frame ??= requestAnimationFrame(() => {
       frame = undefined;

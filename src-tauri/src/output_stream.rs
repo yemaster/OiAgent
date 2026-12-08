@@ -10,9 +10,11 @@ pub(crate) enum OutputEvent {
     Snapshot {
         messages: Vec<Message>,
         truncated: bool,
+        history: Option<crate::history_page::Position>,
     },
     Record {
         message: Message,
+        offset: u64,
     },
 }
 struct Subscription {
@@ -28,13 +30,14 @@ impl Hub {
     pub fn remove(&mut self, id: &str) {
         self.subscriptions.retain(|s| s.id != id);
     }
-    pub fn publish(&mut self, task: &str, message: &Message) {
+    pub fn publish(&mut self, task: &str, message: &Message, offset: u64) {
         // No subscriber means no IPC/serialization or duplicate text buffering.
         self.subscriptions.retain(|s| {
             s.task != task
                 || s.channel
                     .send(OutputEvent::Record {
                         message: message.clone(),
+                        offset,
                     })
                     .is_ok()
         });
@@ -67,11 +70,18 @@ fn subscribe(
         return Err("打开的输出订阅过多".into());
     }
     let path = state.dir.join("logs").join(format!("{id}.messages.jsonl"));
-    let (messages, truncated) = state.detail_logs.lock().unwrap().read(&path);
+    // An empty conversation still needs a stable source for subsequent records.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    let (messages, truncated, offsets) = state.detail_logs.lock().unwrap().read_snapshot(&path);
     channel
         .send(OutputEvent::Snapshot {
             messages,
             truncated,
+            history: crate::history_page::position(&path, None, offsets),
         })
         .map_err(|e| e.to_string())?;
     hub.subscriptions.push(Subscription {

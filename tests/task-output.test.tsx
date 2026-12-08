@@ -183,3 +183,20 @@ it("keeps direct output when an older detail read returns, then unsubscribes on 
       .mock.calls.some(([command]) => command === "unsubscribe_task_output"),
   ).toBe(true);
 });
+
+it("tracks the earliest persisted offset while streaming trims old rows", () => {
+  const buffer = createOutputBuffer();
+  buffer.reset({
+    messages: [row("initial", "first", false)],
+    truncated: false,
+    history: { source: "log", offsets: [50] },
+  });
+  buffer.push(row(" updated", "first", true), 100);
+  expect(buffer.snapshot().history?.offsets).toEqual([50]);
+  for (let i = 0; i < 600; i++)
+    buffer.push(row(String(i), `id-${i}`, false), 200 + i);
+  const snapshot = buffer.snapshot();
+  expect(snapshot.messages).toHaveLength(500);
+  expect(snapshot.history?.offsets[0]).toBe(300);
+  expect(snapshot.history?.offsets.at(-1)).toBe(799);
+});

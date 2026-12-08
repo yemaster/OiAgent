@@ -5,6 +5,7 @@ import { DetailPage } from "@/pages/Detail";
 import { demoSnapshot } from "@/lib/demo";
 import { call } from "@/lib/api";
 import { RESOURCE_IDLE_MS } from "@/hooks/useIdleResource";
+import { newWorkflow, type WorkflowRun } from "@/lib/workflows";
 
 vi.mock("@/lib/api", () => ({
   call: vi.fn(),
@@ -61,6 +62,104 @@ function Page({ active = true }: { active?: boolean }) {
     </TooltipProvider>
   );
 }
+it("opens native step conversations in place and retains each unsent draft when switching steps", async () => {
+  setup();
+  const parent = { ...task, id: "workflow-parent", source: "workflow" };
+  const definition = newWorkflow(agents, "parallel");
+  const children = definition.steps.map((step, i) => ({
+    ...task,
+    id: `workflow-child-${i}`,
+    title: step.title,
+    parentId: parent.id,
+  }));
+  const run: WorkflowRun = {
+    id: parent.id,
+    definition,
+    project: "/fixture",
+    status: "completed",
+    cursor: definition.steps.length,
+    steps: definition.steps.map((_, i) => ({
+      status: "completed",
+      taskIds: [children[i].id],
+      output: `output-${i}`,
+      attempts: 1,
+      repairs: 0,
+      startedAt: null,
+      finishedAt: null,
+    })),
+    pauseRequested: false,
+    error: "",
+    feedback: "",
+    revision: 1,
+    createdAt: "",
+    updatedAt: "",
+    llmUsage: { input: 0, output: 0, cached: 0, known: false },
+  };
+  vi.mocked(call).mockImplementation(async (cmd, args) => {
+    if (cmd === "workflow_run") return run;
+    if (cmd === "task_artifacts" || cmd === "workflow_artifacts")
+      return { files: [], truncated: false };
+    if (cmd === "task_approvals") return [];
+    const current = children.find((t) => t.id === args?.id) || parent;
+    return {
+      task: current,
+      revision: "r1",
+      contentVersion: "v1",
+      log: "",
+      messages: [
+        { role: "user", text: `message-${current.id}`, timestamp: "t" },
+      ],
+    };
+  });
+  render(
+    <TooltipProvider>
+      <DetailPage
+        task={parent}
+        tasks={[parent, ...children]}
+        agents={agents}
+        profiles={[]}
+        onBack={vi.fn()}
+        onOpen={vi.fn()}
+        onChanged={async () => {}}
+        onRetry={vi.fn()}
+      />
+    </TooltipProvider>,
+  );
+  await act(async () => {});
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `查看步骤：${definition.steps[0].title}`,
+    }),
+  );
+  await act(async () => {});
+  expect(screen.getByText("message-workflow-child-0")).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "继续对话" }), {
+    target: { value: "第一题草稿" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `查看步骤：${definition.steps[1].title}`,
+    }),
+  );
+  await act(async () => {});
+  expect(screen.getByRole("textbox", { name: "继续对话" })).toHaveValue("");
+  fireEvent.change(screen.getByRole("textbox", { name: "继续对话" }), {
+    target: { value: "第二题草稿" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `查看步骤：${definition.steps[0].title}`,
+    }),
+  );
+  await act(async () => {});
+  expect(screen.getByRole("textbox", { name: "继续对话" })).toHaveValue(
+    "第一题草稿",
+  );
+  expect(
+    screen.queryByText("message-workflow-child-1"),
+  ).not.toBeInTheDocument();
+  expect(screen.getAllByLabelText("对话消息")).toHaveLength(1);
+});
 it("releases inactive transcript views, preserves the draft and reloads recent detail on return", async () => {
   setup();
   const page = render(<Page />);
@@ -248,43 +347,56 @@ it("stops background workflow polling and releases its graph until the tab retur
   expect(screen.getByLabelText("步骤详情")).toBeInTheDocument();
 });
 
-it("loads full history only on request and returns to bounded polling", async () => {
+it("loads an older page automatically at the top without requesting the full transcript", async () => {
   setup();
-  vi.mocked(call).mockImplementation(async (command, args) => {
+  vi.mocked(call).mockImplementation(async (command) => {
     if (command === "task_artifacts") return { files: [], truncated: false };
     if (command === "task_approvals") return [];
-    const recent = (args as { recent?: boolean })?.recent;
+    if (command === "get_history_page")
+      return {
+        messages: [{ role: "user", text: "更早消息", timestamp: "old" }],
+        history: { source: "log", offsets: [0] },
+        before: 0,
+      };
     return {
       task,
-      revision: recent ? "tail" : "full",
-      truncated: recent,
+      revision: "tail",
+      truncated: true,
       log: "",
-      messages: [
-        {
-          role: "user",
-          text: recent ? "最近消息" : "完整历史消息",
-          timestamp: "t",
-        },
-      ],
+      history: { source: "log", offsets: [100] },
+      messages: [{ role: "user", text: "最近消息", timestamp: "new" }],
     };
   });
-  const page = render(<Page />);
+  render(<Page />);
   await act(async () => {});
   expect(screen.getByText("最近消息")).toBeInTheDocument();
   expect(
-    screen.queryByRole("button", { name: "编辑消息" }),
+    screen.queryByRole("button", { name: "加载完整历史" }),
   ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "加载完整历史" }));
+  const scroller = screen.getByLabelText("对话消息");
+  Object.defineProperties(scroller, {
+    scrollHeight: { configurable: true, value: 1000 },
+    clientHeight: { configurable: true, value: 300 },
+  });
+  scroller.scrollTop = 0;
+  fireEvent.scroll(scroller);
   await act(async () => {});
-  expect(screen.getByText("完整历史消息")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "编辑消息" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "返回最近消息" }));
-  await act(async () => {});
+  expect(call).toHaveBeenCalledWith("get_history_page", {
+    id: task.id,
+    source: "log",
+    before: 100,
+  });
+  expect(screen.getByText("更早消息")).toBeInTheDocument();
   expect(screen.getByText("最近消息")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "加载完整历史" }));
+  expect(
+    vi
+      .mocked(call)
+      .mock.calls.filter(([cmd]) => cmd === "get_detail")
+      .every(([, args]) => args?.recent === true),
+  ).toBe(true);
+  fireEvent.scroll(scroller);
   await act(async () => {});
-  page.rerender(<Page active={false} />);
-  page.rerender(<Page />);
-  await act(async () => {});
-  expect(screen.getByText("最近消息")).toBeInTheDocument();
+  expect(
+    vi.mocked(call).mock.calls.filter(([cmd]) => cmd === "get_history_page"),
+  ).toHaveLength(1);
 });

@@ -108,6 +108,15 @@ impl Cache {
             }
         }
     }
+    pub fn read_snapshot(&mut self, path: &Path) -> (Vec<Message>, bool, Vec<u64>) {
+        match self.update(path) {
+            Ok((rows, truncated)) => (rows, truncated, self.entries[path].1.window.offsets()),
+            Err(_) => {
+                self.entries.remove(path);
+                crate::detail_window::read_snapshot(path, None, false)
+            }
+        }
+    }
     fn update(&mut self, path: &Path) -> io::Result<(Vec<Message>, bool)> {
         let mut file = File::open(path)?;
         let meta = file.metadata()?;
@@ -170,7 +179,9 @@ impl Cache {
             }
             entry.offset += line.len() as u64;
             if let Ok(row) = serde_json::from_slice::<Message>(line) {
-                entry.window.push(row, line.len());
+                entry
+                    .window
+                    .push_at(row, line.len(), entry.offset - line.len() as u64);
             }
         }
         let guard_len = entry.offset.min(256) as usize;

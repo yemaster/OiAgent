@@ -8,7 +8,6 @@ mod commands;
 mod context_usage;
 mod conversation_edit;
 mod deletion_files;
-mod output_stream;
 mod detail_cache;
 mod detail_poll;
 mod detail_window;
@@ -20,6 +19,7 @@ mod file_run;
 mod files;
 mod followup;
 mod history;
+mod history_page;
 mod image_files;
 mod instructions;
 mod integrations;
@@ -35,7 +35,9 @@ mod message_text;
 mod model_catalog;
 mod model_options;
 mod models;
+mod omp;
 mod organization;
+mod output_stream;
 mod owned_processes;
 mod process;
 mod project_paths;
@@ -45,13 +47,14 @@ mod providers;
 mod qoder_sdk;
 mod qodercn;
 mod quotas;
+mod reasoning;
 mod runtime;
 mod schedules;
 mod service_ports;
 mod skill_writer;
 mod snapshot_sessions;
-mod store;
 mod storage;
+mod store;
 mod supervision;
 mod supervisor;
 mod task_context;
@@ -63,7 +66,6 @@ mod terminal;
 mod terminal_history;
 mod todos;
 mod transcript;
-mod reasoning;
 mod tray;
 mod updates;
 #[cfg(target_os = "macos")]
@@ -210,6 +212,7 @@ pub(crate) fn detail_inner_window<R: tauri::Runtime>(
     recent: bool,
 ) -> Result<TaskDetail, String> {
     let mut truncated = false;
+    let mut history = None;
     let state = app.state::<AppState>();
     if state.db.lock().unwrap().deleted_tasks.contains(id) {
         return Err("记录已删除".into());
@@ -227,18 +230,22 @@ pub(crate) fn detail_inner_window<R: tauri::Runtime>(
         .cloned();
     if let Some(mut task) = task {
         if matches!(task.agent_kind.as_str(), "codex" | "qodercn" | "claude") {
-            if let Some(native) = task
-                .session_id
-                .as_deref()
-                .and_then(|sid| state.history.lock().unwrap().find_session(&task.agent_kind, sid))
-            {
+            if let Some(native) = task.session_id.as_deref().and_then(|sid| {
+                state
+                    .history
+                    .lock()
+                    .unwrap()
+                    .find_session(&task.agent_kind, sid)
+            }) {
                 context_usage::merge_native(&mut task, &native);
                 // Keep native-only reports in the live task too. Otherwise the
                 // next task event overwrites the detail with an empty context.
                 let mut db = state.db.lock().unwrap();
                 if let Some(current) = db.tasks.iter_mut().find(|t| {
-                    t.id == task.id && t.updated_at == task.updated_at
-                        && t.session_id == task.session_id && t.model == task.model
+                    t.id == task.id
+                        && t.updated_at == task.updated_at
+                        && t.session_id == task.session_id
+                        && t.model == task.model
                 }) {
                     context_usage::merge_native(current, &native);
                 }
@@ -246,7 +253,8 @@ pub(crate) fn detail_inner_window<R: tauri::Runtime>(
         }
         let path = state.dir.join("logs").join(format!("{id}.messages.jsonl"));
         let mut messages: Vec<Message> = if recent {
-            let window = state.detail_logs.lock().unwrap().read(&path);
+            let window = state.detail_logs.lock().unwrap().read_snapshot(&path);
+            history = history_page::position(&path, None, window.2);
             truncated = window.1;
             window.0
         } else {
@@ -281,7 +289,7 @@ pub(crate) fn detail_inner_window<R: tauri::Runtime>(
             });
             if let Some(native) = native {
                 if let Some(path) = &native.history_path {
-                    if let Ok((_, mut full, native_truncated)) = history::parse_detail(
+                    if let Ok((_, mut full, native_truncated, offsets)) = history::parse_detail(
                         std::path::Path::new(path),
                         &task.agent_kind,
                         recent,
@@ -296,6 +304,11 @@ pub(crate) fn detail_inner_window<R: tauri::Runtime>(
                             reasoning::restore_timing(&messages, &mut full);
                             messages = full;
                             truncated = native_truncated;
+                            history = history_page::position(
+                                std::path::Path::new(path),
+                                Some(&task.agent_kind),
+                                offsets,
+                            );
                         }
                     }
                 }
@@ -311,6 +324,7 @@ pub(crate) fn detail_inner_window<R: tauri::Runtime>(
             String::new()
         };
         Ok(TaskDetail {
+            history,
             truncated,
             revision: conversation_edit::revision(&task, &messages),
             task,
@@ -323,7 +337,7 @@ pub(crate) fn detail_inner_window<R: tauri::Runtime>(
             .into_iter()
             .find(|t| t.id == id)
             .ok_or("会话不存在，请刷新历史记录")?;
-        let (mut task, messages, truncated) = history::parse_detail(
+        let (mut task, messages, truncated, offsets) = history::parse_detail(
             std::path::Path::new(task.history_path.as_deref().ok_or("缺少文件路径")?),
             &task.agent_kind,
             recent,
@@ -333,6 +347,11 @@ pub(crate) fn detail_inner_window<R: tauri::Runtime>(
             task.title = title.clone();
         }
         Ok(TaskDetail {
+            history: history_page::position(
+                std::path::Path::new(task.history_path.as_deref().unwrap_or("")),
+                Some(&task.agent_kind),
+                offsets,
+            ),
             truncated,
             revision: conversation_edit::revision(&task, &messages),
             task,
@@ -637,6 +656,7 @@ pub fn run() {
             workflows::generate_workflow,
             workflows::start_workflow,
             workflows::workflow_run,
+            workflows::collaboration::workflow_collaborate,
             workflows::control_workflow,
             workflows::rework::rework_workflow,
             quotas::agent_quota,
@@ -696,6 +716,7 @@ pub fn run() {
             files::project_changes,
             files::project_file_diff,
             get_detail,
+            history_page::get_history_page,
             file_changes::task_changes,
             task_titles::task_title_mode,
             task_titles::set_task_title_mode,

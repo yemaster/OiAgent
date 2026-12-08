@@ -104,6 +104,17 @@ pub fn arguments(agent: &Agent, task: &Task) -> Vec<String> {
             }
             a.extend(["--".into(), task.prompt.clone()]);
         }
+        "omp" => {
+            a.extend(["--mode", "json", "--no-pty", "--no-title"].map(String::from));
+            a.extend(crate::omp::permission_args(&mode));
+            if !task.model.is_empty() && task.model != "默认模型" {
+                a.extend(["--model".into(), task.model.clone()]);
+            }
+            if let Some(session) = &task.session_id {
+                a.extend(["--resume".into(), session.clone()]);
+            }
+            a.extend(["--".into(), task.prompt.clone()]);
+        }
         "aider" => {
             a.extend(
                 [
@@ -145,9 +156,8 @@ pub fn arguments(agent: &Agent, task: &Task) -> Vec<String> {
         }
     }
     let index = match agent.kind.as_str() {
-        "codex" | "claude" | "qwen" | "gemini" | "opencode" | "aider" | "goose" | "qodercn" => {
-            a.len().saturating_sub(2)
-        }
+        "codex" | "claude" | "qwen" | "gemini" | "opencode" | "omp" | "aider" | "goose"
+        | "qodercn" => a.len().saturating_sub(2),
         _ => 0,
     };
     a.splice(index..index, task.extra_args.clone());
@@ -382,8 +392,9 @@ pub(crate) fn append_record(state: &AppState, id: &str, message: &Message) {
         .open(state.dir.join("logs").join(format!("{id}.messages.jsonl")))
     {
         if let Ok(line) = serde_json::to_string(&message) {
+            let offset = f.metadata().map(|m| m.len()).unwrap_or(0);
             if writeln!(f, "{line}").is_ok() {
-                output.publish(id, &message);
+                output.publish(id, &message, offset);
             }
         }
     }
@@ -391,6 +402,7 @@ pub(crate) fn append_record(state: &AppState, id: &str, message: &Message) {
 
 #[derive(Default)]
 struct StreamState {
+    omp: crate::omp::Stream,
     reasoning: crate::reasoning::Stream,
     retired: bool,
     prior_usage: Usage,
@@ -409,7 +421,11 @@ struct OutputNotifications {
 }
 impl OutputNotifications {
     fn due(&mut self, now: std::time::Instant) -> bool {
-        if !self.pending || self.last.is_some_and(|last| now.duration_since(last) < Duration::from_millis(100)) {
+        if !self.pending
+            || self
+                .last
+                .is_some_and(|last| now.duration_since(last) < Duration::from_millis(100))
+        {
             return false;
         }
         self.last = Some(now);
@@ -418,10 +434,22 @@ impl OutputNotifications {
     }
 }
 
-fn flush_output<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str, stream: &Mutex<StreamState>) {
+fn flush_output<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    id: &str,
+    stream: &Mutex<StreamState>,
+) {
     let mut s = stream.lock().unwrap();
     if !s.retired && s.notifications.due(std::time::Instant::now()) {
-        if let Some(task) = app.state::<AppState>().db.lock().unwrap().tasks.iter().find(|t| t.id == id) {
+        if let Some(task) = app
+            .state::<AppState>()
+            .db
+            .lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+        {
             emit(app, task);
         }
     }
@@ -456,6 +484,18 @@ fn consume<R: tauri::Runtime>(
         .open(state.log_path(id))
     {
         let _ = writeln!(f, "{line}");
+    }
+    if s.omp.enabled && !stderr {
+        if let Some(value) = parsed.as_ref() {
+            if let Some(error) = crate::omp::terminal_error(value) {
+                s.failed = true;
+                append_message(&state, id, "system", error);
+            }
+            parsed = s.omp.normalize(value);
+            if parsed.is_none() {
+                return;
+            }
+        }
     }
     if !stderr {
         if let Some(value) = parsed
@@ -793,6 +833,16 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, id: String) -> Result<
             &mut args,
             override_settings,
         )?;
+        let workflow_mcp = crate::workflows::mcp::prepare(&app, &task, &mut args, &mut command)?;
+        let omp_extension = if agent.kind == "omp" && !agent.custom && workflow_mcp.is_none() {
+            Some(crate::omp::extension(
+                &mut args,
+                task.permission == "read-only",
+                None,
+            )?)
+        } else {
+            None
+        };
         command
             .args(args)
             .current_dir(&task.project)
@@ -828,9 +878,27 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, id: String) -> Result<
         }
         command.env(crate::owned_processes::OWNER_ENV, &state.process_owner);
         let child = command.spawn().map_err(|e| e.to_string())?;
-        Ok::<_, String>((child, invocation, settings, qoder_auth, content, recovery))
+        Ok::<_, String>((
+            child,
+            invocation,
+            settings,
+            qoder_auth,
+            content,
+            recovery,
+            workflow_mcp,
+            omp_extension,
+        ))
     })();
-    let (mut child, invocation, settings, qoder_auth, content, recovery) = match prepared {
+    let (
+        mut child,
+        invocation,
+        settings,
+        qoder_auth,
+        content,
+        recovery,
+        workflow_mcp,
+        omp_extension,
+    ) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             let failed = state.update(&id, |t| {
@@ -917,9 +985,12 @@ pub fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>, id: String) -> Result<
         state.approvals.lock().unwrap().insert(id.clone(), session);
     }
     std::thread::spawn(move || {
+        let _workflow_mcp = workflow_mcp;
+        let _omp_extension = omp_extension;
         let _qoder_auth = qoder_auth;
         let _settings = settings;
         let stream = Arc::new(Mutex::new(StreamState {
+            omp: crate::omp::Stream::new(agent.kind == "omp" && !agent.custom),
             prior_agent_usage: task
                 .usage_by_agent
                 .get(&task.agent_kind)

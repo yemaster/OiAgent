@@ -11,32 +11,38 @@ pub(crate) const MAX_BYTES: u64 = 2 * 1024 * 1024;
 pub(crate) const MAX_MESSAGES: usize = 500;
 
 pub(crate) fn read(path: &Path, native: Option<&str>) -> (Vec<Message>, bool) {
-    read_tail(path, native, native.is_some())
+    let (rows, truncated, _) = read_snapshot(path, native, native.is_some());
+    (rows, truncated)
 }
 /// Handoffs read settled logs, including legacy files without a final newline.
 pub(crate) fn read_settled(path: &Path) -> (Vec<Message>, bool) {
-    read_tail(path, None, true)
+    let (rows, truncated, _) = read_snapshot(path, None, true);
+    (rows, truncated)
 }
-fn read_tail(path: &Path, native: Option<&str>, allow_last_line: bool) -> (Vec<Message>, bool) {
+pub(crate) fn read_snapshot(
+    path: &Path,
+    native: Option<&str>,
+    allow_last_line: bool,
+) -> (Vec<Message>, bool, Vec<u64>) {
     let Ok(mut file) = File::open(path) else {
-        return (vec![], false);
+        return (vec![], false, vec![]);
     };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let offset = len.saturating_sub(MAX_BYTES);
     // Include the preceding byte so a record exactly on the boundary survives.
     let start = offset.saturating_sub(1);
     if file.seek(SeekFrom::Start(start)).is_err() {
-        return (vec![], false);
+        return (vec![], false, vec![]);
     }
     let mut bytes = Vec::new();
     if file.take(len - start).read_to_end(&mut bytes).is_err() {
-        return (vec![], false);
+        return (vec![], false, vec![]);
     }
     let truncated = offset > 0;
     let contents = if offset > 0 {
         match bytes.iter().position(|b| *b == b'\n') {
             Some(i) => &bytes[i + 1..],
-            None => return (vec![], true),
+            None => return (vec![], true, vec![]),
         }
     } else {
         &bytes[..]
@@ -51,6 +57,7 @@ fn read_tail(path: &Path, native: Option<&str>, allow_last_line: bool) -> (Vec<M
         truncated,
         ..Default::default()
     };
+    let mut cursor = start + (bytes.len() - contents.len()) as u64;
     for line in contents.split_inclusive(|b| *b == b'\n') {
         // A writer may still be in the middle of a managed record.
         if !allow_last_line && line.last() != Some(&b'\n') {
@@ -69,23 +76,25 @@ fn read_tail(path: &Path, native: Option<&str>, allow_last_line: bool) -> (Vec<M
                 .collect()
         };
         for row in rows {
-            window.push(row, line.len());
+            window.push_at(row, line.len(), cursor);
         }
+        cursor += line.len() as u64;
     }
-    window.snapshot()
+    let (rows, truncated) = window.snapshot();
+    (rows, truncated, window.offsets())
 }
 
 #[derive(Default)]
 pub(crate) struct Window {
-    rows: VecDeque<(usize, Message)>,
+    rows: VecDeque<(usize, Message, u64)>,
     bytes: usize,
     pub truncated: bool,
 }
 impl Window {
-    pub fn push(&mut self, row: Message, size: usize) {
+    pub fn push_at(&mut self, row: Message, size: usize, offset: u64) {
         // Match block identities even when parallel subagents interleave output.
         // The search is bounded by MAX_MESSAGES and normally finds the last row.
-        let previous = self.rows.iter_mut().rev().find(|(_, previous)| {
+        let previous = self.rows.iter_mut().rev().find(|(_, previous, _)| {
             previous.role == row.role
                 && previous.parent_call_id == row.parent_call_id
                 && (row
@@ -99,7 +108,7 @@ impl Window {
                             .is_some_and(|old| old.id == timing.id)
                     }))
         });
-        if let Some((old_size, previous)) = previous {
+        if let Some((old_size, previous, _)) = previous {
             self.bytes -= *old_size;
             let overhead = old_size
                 .saturating_sub(previous.text.len())
@@ -117,18 +126,21 @@ impl Window {
             self.bytes += *old_size;
         } else {
             self.bytes += size;
-            self.rows.push_back((size, row));
+            self.rows.push_back((size, row, offset));
         }
         while self.rows.len() > MAX_MESSAGES || self.bytes > MAX_BYTES as usize {
-            if let Some((size, _)) = self.rows.pop_front() {
+            if let Some((size, _, _)) = self.rows.pop_front() {
                 self.bytes -= size;
             }
             self.truncated = true;
         }
     }
+    pub fn offsets(&self) -> Vec<u64> {
+        self.rows.iter().map(|(_, _, offset)| *offset).collect()
+    }
     pub fn snapshot(&self) -> (Vec<Message>, bool) {
         (
-            self.rows.iter().map(|(_, row)| row.clone()).collect(),
+            self.rows.iter().map(|(_, row, _)| row.clone()).collect(),
             self.truncated,
         )
     }

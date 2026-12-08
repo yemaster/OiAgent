@@ -6,7 +6,7 @@ use crate::{
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 pub(super) fn supported(kind: &str) -> bool {
     [
-        "codex", "claude", "qwen", "gemini", "opencode", "aider", "goose", "qodercn",
+        "codex", "claude", "qwen", "gemini", "opencode", "aider", "goose", "qodercn", "omp",
     ]
     .contains(&kind)
 }
@@ -18,6 +18,7 @@ fn allowed_permission(kind: &str, permission: &str) -> bool {
         "qwen" => ["plan", "default", "auto-edit"].contains(&permission),
         "gemini" => ["plan", "default", "auto_edit"].contains(&permission),
         "opencode" => ["plan", "build"].contains(&permission),
+        "omp" => ["read-only", "write", "always-ask", "always-ask-cached"].contains(&permission),
         "aider" => ["ask", "code", "architect"].contains(&permission),
         "goose" => ["chat", "approve"].contains(&permission),
         _ => false,
@@ -182,6 +183,7 @@ pub(super) fn dispatch<R: tauri::Runtime>(
     // Unknown commands fail before looking up IDs and can never call arbitrary native commands.
     if ![
         "get_detail",
+        "get_history_page",
         "start_task",
         "stop_task",
         "queue_message",
@@ -204,7 +206,29 @@ pub(super) fn dispatch<R: tauri::Runtime>(
         .find(|t| t.id == id && owns(inner, grant, t))
         .cloned()
         .ok_or("任务不存在或无权访问")?;
+    if command == "get_history_page" {
+        let source = string(args, "source")?;
+        let before = args
+            .get("before")
+            .and_then(|v| v.as_u64())
+            .ok_or("历史分页位置无效")?;
+        return serde_json::to_value(crate::history_page::read(
+            &state, &task.id, &source, before,
+        )?)
+        .map_err(|e| e.to_string());
+    }
     if command == "get_detail" {
+        if args.get("recent").and_then(|v| v.as_bool()) == Some(true) {
+            let path = state
+                .dir
+                .join("logs")
+                .join(format!("{}.messages.jsonl", task.id));
+            let (messages, truncated, offsets) =
+                state.detail_logs.lock().unwrap().read_snapshot(&path);
+            return Ok(
+                json!({"task":public_task(&task),"messages":messages,"truncated":truncated,"history":crate::history_page::position(&path,None,offsets),"log":""}),
+            );
+        }
         let path = state
             .dir
             .join("logs")

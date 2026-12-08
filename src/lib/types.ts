@@ -118,7 +118,14 @@ export interface Message {
     completed: boolean;
   };
 }
+export type HistoryPosition = { source: string; offsets: number[] };
+export type HistoryPage = {
+  messages: Message[];
+  history: HistoryPosition;
+  before: number;
+};
 export interface Detail {
+  history?: HistoryPosition | null;
   truncated?: boolean;
   contentVersion?: string | null;
   revision?: string;

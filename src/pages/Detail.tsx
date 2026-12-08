@@ -1,3 +1,6 @@
+import { workflowDraft } from "@/lib/workflows";
+import { RawLogs } from "@/components/workspace/RawLogs";
+import { TaskSessionBar } from "@/components/workspace/TaskSessionBar";
 import { useTaskOutput } from "@/hooks/useTaskOutput";
 import { listen } from "@tauri-apps/api/event";
 import { createDetailRefresh } from "@/lib/detailRefresh";
@@ -31,6 +34,7 @@ import {
   createChangeReader,
 } from "@/lib/transcriptCache";
 import { EditMessage } from "@/components/workspace/EditMessage";
+import { useConversationHistory } from "@/hooks/useConversationHistory";
 import { useConversationNavigation } from "@/hooks/useConversationNavigation";
 import { useIdleResource } from "@/hooks/useIdleResource";
 import { useDocumentVisible } from "@/hooks/useDocumentVisible";
@@ -49,6 +53,7 @@ import { ModelPicker } from "@/components/workspace/ModelPicker";
 import {
   readModelOptions,
   emptyModelOptions,
+  type ModelOptions,
   supportsModelPicker,
 } from "@/lib/modelOptions";
 import { createPortal } from "react-dom";
@@ -77,6 +82,7 @@ import {
   useState,
 } from "react";
 import {
+  LoaderCircle,
   ArrowLeft,
   ArrowDown,
   Archive,
@@ -135,9 +141,20 @@ import {
   type Detail,
   type Agent,
   type ProviderProfile,
+  type Attachment,
 } from "@/lib/types";
 import { Transcript } from "@/components/workspace/Transcript";
 import { ConversationComposer } from "@/components/workspace/ConversationComposer";
+
+type ConversationDraft = {
+  prompt: string;
+  attachments: Attachment[];
+  agentId: string;
+  permission: string;
+  providerId: string;
+  model: string;
+  options: ModelOptions;
+};
 
 export function DetailPage({
   task,
@@ -158,7 +175,11 @@ export function DetailPage({
   toolbarTarget,
   hasUnsavedFiles = false,
   onEdited,
+  embedded = false,
+  drafts,
 }: {
+  drafts?: Map<string, ConversationDraft>;
+  embedded?: boolean;
   hasUnsavedFiles?: boolean;
   onEdited?: (task: Task, replace: boolean) => void;
   task: Task;
@@ -178,21 +199,16 @@ export function DetailPage({
   ephemeral?: boolean;
   toolbarTarget?: HTMLElement | null;
 }) {
-  const [fullHistory, setFullHistory] = useState(false);
+  const [workflowDrafts] = useState(() => new Map<string, ConversationDraft>());
+  const savedDraft = drafts?.get(task.id);
   const foreground = useDocumentVisible();
   const polling = active && foreground;
   const openTranscriptTask = useLiveCallback(onOpen);
-  useEffect(() => {
-    setFullHistory(false);
-  }, [task.id]);
   const localWorkflow = task.source === "workflow" && !task.deviceId;
   const [editing, setEditing] = useState<{
     detail: Detail;
     index: number;
   } | null>(null);
-  useEffect(() => {
-    if (!active && !editing) setFullHistory(false);
-  }, [active, editing]);
   const [editAnchor, setEditAnchor] = useState<HTMLDivElement | null>(null);
   const [detail, setDetail] = useIdleResource<Detail>(active, !!editing);
   const fileOpener = useRef(onOpenFile);
@@ -220,11 +236,14 @@ export function DetailPage({
   const [error, setError] = useState("");
   const [pendingApprovals, setApprovals] = useState<Approval[]>([]);
   const [approvalError, setApprovalError] = useState("");
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(savedDraft?.prompt || "");
   const composerFooter = useRef<HTMLElement>(null);
   const withdrawing = useRef(false);
   const [busy, setBusy] = useState(false);
-  const attachments = useAttachments([], busy || !!task.deviceId);
+  const attachments = useAttachments(
+    savedDraft?.attachments || [],
+    busy || !!task.deviceId,
+  );
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [tab, setTab] = useState("info");
   const [info, setInfo] = useState(false);
@@ -238,22 +257,55 @@ export function DetailPage({
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [titleSource, setTitleSource] = useState(task.title);
   const [permission, setPermission] = useState(
-    normalizePermission(task.agentKind, task.permission),
+    savedDraft?.permission ||
+      normalizePermission(task.agentKind, task.permission),
   );
-  const [nextAgent, setNextAgent] = useState(task.agentId);
-  const [nextProvider, setNextProvider] = useState(task.providerId || "local");
+  const [nextAgent, setNextAgent] = useState(
+    savedDraft?.agentId || task.agentId,
+  );
+  const [nextProvider, setNextProvider] = useState(
+    savedDraft?.providerId || task.providerId || "local",
+  );
   const [nextModel, setNextModel] = useState(
-    task.model === "默认模型" ? "" : task.model,
+    savedDraft?.model ?? (task.model === "默认模型" ? "" : task.model),
   );
-  const [nextModelOptions, setNextModelOptions] = useState(() =>
-    readModelOptions(task.agentKind, task.extraArgs),
+  const [nextModelOptions, setNextModelOptions] = useState(
+    () =>
+      savedDraft?.options || readModelOptions(task.agentKind, task.extraArgs),
   );
+  useEffect(() => {
+    drafts?.set(task.id, {
+      prompt,
+      attachments: attachments.items,
+      agentId: nextAgent,
+      permission,
+      providerId: nextProvider,
+      model: nextModel,
+      options: nextModelOptions,
+    });
+  }, [
+    drafts,
+    task.id,
+    prompt,
+    attachments.items,
+    nextAgent,
+    permission,
+    nextProvider,
+    nextModel,
+    nextModelOptions,
+  ]);
   const [view, setView] = useState(
     task.source === "workflow" && !task.deviceId
       ? "workflow"
       : task.source === "terminal"
         ? "terminal"
         : "chat",
+  );
+  const history = useConversationHistory(
+    task.source === "terminal" && task.parentId ? task.parentId : task.id,
+    detail,
+    active && view === "chat",
+    !!editing,
   );
   useEffect(() => {
     if (!active || !focused || view !== "chat") return;
@@ -325,15 +377,24 @@ export function DetailPage({
 
   const hasLiveOutput = useTaskOutput(
     task.id,
-    desktop && polling && view === "chat" && !fullHistory && !editing &&
-      !task.deviceId && task.source === "managed" && !terminalRunning && isActive(current),
-    (snapshot) => setDetail((previous) => ({
-      ...(previous?.task.id === task.id ? previous : { task: current, log: "" }),
-      ...snapshot,
-      // Editing obtains an authoritative revision after the task settles.
-      revision: undefined,
-      contentVersion: undefined,
-    })),
+    desktop &&
+      polling &&
+      view === "chat" &&
+      !editing &&
+      !task.deviceId &&
+      task.source === "managed" &&
+      !terminalRunning &&
+      isActive(current),
+    (snapshot) =>
+      setDetail((previous) => ({
+        ...(previous?.task.id === task.id
+          ? previous
+          : { task: current, log: "" }),
+        ...snapshot,
+        // Editing obtains an authoritative revision after the task settles.
+        revision: undefined,
+        contentVersion: undefined,
+      })),
   );
 
   useEffect(() => {
@@ -350,7 +411,7 @@ export function DetailPage({
             : Promise.resolve([] as Approval[]);
         const detailLoad = call<Detail | null>("get_detail", {
           ...(knownVersion && !task.deviceId ? { knownVersion } : {}),
-          recent: !fullHistory,
+          recent: true,
           id:
             task.source === "terminal" && task.parentId
               ? task.parentId
@@ -384,6 +445,7 @@ export function DetailPage({
                   // Polls update metadata only while the ordered Channel owns text.
                   next.messages = previous.messages;
                   next.truncated = previous.truncated;
+                  next.history = previous.history;
                   next.revision = previous.revision;
                 }
                 next.task = retainContext(next.task, previous.task);
@@ -421,7 +483,7 @@ export function DetailPage({
         : 10000,
     );
     let unlisten: (() => void) | undefined;
-    if (desktop && !task.deviceId && !fullHistory) {
+    if (desktop && !task.deviceId) {
       void listen<Task>("task-changed", ({ payload }) => {
         if (
           payload.id === task.id ||
@@ -451,7 +513,6 @@ export function DetailPage({
     };
   }, [
     task.id,
-    fullHistory,
     task.deviceId,
     task.deviceOnline,
     task.parentId,
@@ -492,8 +553,8 @@ export function DetailPage({
     [task.id],
   );
   const timeline = useMemo(
-    () => readers.timeline(detail?.messages || []),
-    [detail?.messages, readers],
+    () => readers.timeline(history.messages || []),
+    [history.messages, readers],
   );
   const fileChanges = useMemo(
     () => readers.changes(timeline, task.project),
@@ -503,6 +564,7 @@ export function DetailPage({
     timeline,
     active && view === "chat",
     !!editing,
+    history,
   );
 
   // Jump loads the matching window first; align the expanded nested record on
@@ -570,6 +632,7 @@ export function DetailPage({
       }
       if (updated?.id === task.id) {
         setDetail((previous) => ({
+          history: previous?.history,
           truncated: previous?.truncated,
           messages: previous?.messages || [],
           log: previous?.log || "",
@@ -583,7 +646,7 @@ export function DetailPage({
       if (command === "run_queued_messages") {
         const loaded = await call<Detail>("get_detail", {
           id: task.id,
-          recent: !fullHistory,
+          recent: true,
         });
         setDetail((previous) =>
           previous &&
@@ -696,18 +759,26 @@ export function DetailPage({
   const [contextOpen, setContextOpen] = useState(false);
   const [revealedKey, setRevealedKey] = useState("");
   const revealContext = useMemo(
-    () => revealedKey ? { key: revealedKey, dismiss: () => setRevealedKey("") } : null,
+    () =>
+      revealedKey
+        ? { key: revealedKey, dismiss: () => setRevealedKey("") }
+        : null,
     [revealedKey],
   );
   const transcriptEditing = useMemo(
-    () => editing ? { index: editing.index, anchor: setEditAnchor } : undefined,
+    () =>
+      editing ? { index: editing.index, anchor: setEditAnchor } : undefined,
     [editing],
   );
-  const editTranscriptMessage = useCallback((index: number) => {
-    if (detail) setEditing({ detail, index });
-  }, [detail]);
+  const editTranscriptMessage = useCallback(
+    (index: number) => {
+      if (detail) setEditing({ detail, index });
+    },
+    [detail],
+  );
   const transcriptTask = useMemo<Task>(
-    () => conversation.atLatest ? current : { ...current, status: "completed" },
+    () =>
+      conversation.atLatest ? current : { ...current, status: "completed" },
     [current, conversation.atLatest],
   );
   const discoveredCommands = useTaskCommands(
@@ -737,6 +808,7 @@ export function DetailPage({
         "qodercn",
         "gemini",
         "opencode",
+        "omp",
         "aider",
         "goose",
       ].includes(selectedAgent.kind)
@@ -852,18 +924,22 @@ export function DetailPage({
       });
       if (accepted?.id === task.id) {
         setDetail((previous) => ({
+          history: previous?.history,
           truncated: previous?.truncated,
           messages: previous?.messages || [],
           log: previous?.log || "",
           task: newerTask(previous?.task || task, accepted),
         }));
       }
+      const saved = drafts?.get(task.id);
+      if (saved?.prompt === messageText)
+        drafts?.set(task.id, { ...saved, prompt: "", attachments: [] });
       setPrompt("");
       attachments.setItems([]);
       await onChanged();
       const updated = await call<Detail>("get_detail", {
         id: task.id,
-        recent: !fullHistory,
+        recent: true,
       });
       setDetail((previous) =>
         previous &&
@@ -879,7 +955,7 @@ export function DetailPage({
       try {
         const updated = await call<Detail>("get_detail", {
           id: task.id,
-          recent: !fullHistory,
+          recent: true,
         });
         setDetail((previous) =>
           previous &&
@@ -1015,7 +1091,7 @@ export function DetailPage({
       aria-label="任务操作栏"
       className="flex max-w-full flex-wrap items-center justify-end gap-1.5"
     >
-      {(parent || toolbarTarget === undefined) && (
+      {!embedded && (parent || toolbarTarget === undefined) && (
         <IconButton
           label={parent ? "返回父会话" : "返回任务列表"}
           onClick={parent ? () => onOpen(parent) : onBack}
@@ -1190,6 +1266,28 @@ export function DetailPage({
                   active={active && view === "workflow"}
                   onOpen={onOpen}
                   onChanged={onChanged}
+                  renderConversation={(child) => (
+                    <DetailPage
+                      key={child.id}
+                      embedded
+                      drafts={workflowDrafts}
+                      task={child}
+                      tasks={tasks}
+                      agents={agents}
+                      profiles={profiles}
+                      active={active && view === "workflow"}
+                      focused={focused}
+                      onBack={onBack}
+                      onOpen={onOpen}
+                      onOpenFile={onOpenFile}
+                      onChanged={onChanged}
+                      onRetry={onRetry}
+                      onNewTask={onNewTask}
+                      projectUnavailable={projectUnavailable}
+                      hasUnsavedFiles={hasUnsavedFiles}
+                      onEdited={onEdited}
+                    />
+                  )}
                 />
               </div>
             )}
@@ -1293,25 +1391,36 @@ export function DetailPage({
                           </div>
                         ) : (
                           <>
-                            {(detail.truncated || fullHistory) && (
-                              <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
-                                <span>
-                                  {fullHistory
-                                    ? "正在查看完整历史"
-                                    : "仅保留最近的消息，完整历史已保存在本地。"}
-                                </span>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={!!editing}
-                                  onClick={() => setFullHistory(!fullHistory)}
+                            {conversation.atOldest &&
+                              (history.hasOlder ||
+                                history.loading ||
+                                history.error) && (
+                                <div
+                                  className="mb-4 flex min-h-8 items-center justify-center gap-2 text-xs text-muted-foreground"
+                                  ref={conversation.olderSentinel}
+                                  aria-live="polite"
                                 >
-                                  {fullHistory
-                                    ? "返回最近消息"
-                                    : "加载完整历史"}
-                                </Button>
-                              </div>
-                            )}
+                                  {history.loading ? (
+                                    <>
+                                      <LoaderCircle className="size-3.5 animate-spin" />
+                                      正在加载更早消息…
+                                    </>
+                                  ) : history.error ? (
+                                    <>
+                                      <span role="alert">{history.error}</span>
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => void history.loadOlder()}
+                                      >
+                                        重试
+                                      </Button>
+                                    </>
+                                  ) : (
+                                    <span>更早的消息</span>
+                                  )}
+                                </div>
+                              )}
                             <ConversationRevealContext.Provider
                               value={revealContext}
                             >
@@ -1322,6 +1431,7 @@ export function DetailPage({
                                   visible={active}
                                   editing={transcriptEditing}
                                   onEditMessage={
+                                    !history.browsing &&
                                     !detail?.truncated &&
                                     detail?.revision &&
                                     !isActive(current) &&
@@ -1476,6 +1586,39 @@ export function DetailPage({
                 ref={composerFooter}
                 className="shrink-0 px-4 pb-4 pt-2 sm:px-6"
               >
+                <TaskSessionBar
+                  timeline={timeline}
+                  changes={fileChanges}
+                  childTasks={children}
+                  summary={!overview}
+                  onPlan={(key) => {
+                    setRevealedKey(key);
+                    conversation.jump(key);
+                  }}
+                  onChanges={() => {
+                    setChangeScope("session");
+                    setChangePath(undefined);
+                    openPanel("changes");
+                  }}
+                  onChildren={() => openPanel("children")}
+                  onChild={onOpen}
+                  onCollaborate={
+                    !task.deviceId &&
+                    !task.subagentId &&
+                    !projectUnavailable &&
+                    onWorkflowCopy
+                      ? () =>
+                          onWorkflowCopy(
+                            workflowDraft(
+                              agents,
+                              current.activePrompt || current.prompt,
+                              current.agentId,
+                              current.title,
+                            ),
+                          )
+                      : undefined
+                  }
+                />
                 {!!current.queuedMessages?.length && (
                   <div className="mx-auto mb-2 max-h-36 max-w-3xl overflow-y-auto rounded-lg border p-2">
                     <div className="flex items-center justify-between px-2 text-xs text-muted-foreground">
@@ -1796,7 +1939,7 @@ export function DetailPage({
       </div>
       {/* Sheet children stay active until the exit animation unmounts them. */}
       <Sheet open={active && info} onOpenChange={setInfo}>
-        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-4xl">
+        <SheetContent className="task-detail-panel gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-4xl">
           <SheetHeader>
             <SheetTitle>任务信息</SheetTitle>
             <SheetDescription>
@@ -1813,7 +1956,10 @@ export function DetailPage({
             onValueChange={setTab}
             className="min-h-0 flex-1 gap-0"
           >
-            <TabsList className="mx-4 mb-3 w-auto shrink-0 justify-start overflow-x-auto">
+            <TabsList
+              variant="line"
+              className="mx-4 mb-3 w-auto shrink-0 justify-start overflow-x-auto"
+            >
               <TabsTrigger value="info">信息</TabsTrigger>
               <TabsTrigger value="changes">改动</TabsTrigger>
               <TabsTrigger value="processes">进程和服务</TabsTrigger>
@@ -1938,9 +2084,7 @@ export function DetailPage({
                 )}
               </TabsContent>
               <TabsContent value="log">
-                <pre className="whitespace-pre-wrap break-all rounded-lg bg-muted p-3 font-mono text-xs leading-6">
-                  {detail?.log || "暂无原始日志"}
-                </pre>
+                <RawLogs key={task.id} log={detail?.log || ""} />
               </TabsContent>
               <TabsContent value="children">
                 <SubagentList
