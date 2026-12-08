@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, RefreshCw, SquareTerminal } from "lucide-react";
+import { AlertCircle, Gauge, RefreshCw, SquareTerminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -7,7 +7,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { desktop } from "@/lib/api";
-import type { Page } from "@/lib/types";
+import type { Agent, Page } from "@/lib/types";
+import { WorkspaceQuota } from "./WorkspaceQuota";
 
 const itemClass =
   "h-full rounded-none px-2 text-[11px] font-normal focus-visible:ring-inset";
@@ -18,6 +19,7 @@ export function WorkspaceStatusBar({
   onTerminal,
   activeCount,
   availableAgents,
+  agents = [],
   dataDir,
   refreshing,
   autoRefresh,
@@ -32,6 +34,7 @@ export function WorkspaceStatusBar({
   onTerminal?: () => void;
   activeCount: number;
   availableAgents: number;
+  agents?: Agent[];
   dataDir: string;
   refreshing: boolean;
   autoRefresh: boolean;
@@ -41,7 +44,9 @@ export function WorkspaceStatusBar({
   onNavigate: (page: Page) => void;
   onRefresh: () => void;
 }) {
-  const [panel, setPanel] = useState<"connection" | "sync" | null>(null);
+  const [panel, setPanel] = useState<"connection" | "sync" | "quota" | null>(
+    null,
+  );
   function navigate(page: Page) {
     setPanel(null);
     onNavigate(page);
@@ -127,6 +132,35 @@ export function WorkspaceStatusBar({
         {activeCount} 个活跃任务
       </Button>
       <div className="ml-auto flex h-full min-w-0 items-center">
+        <Popover
+          open={panel === "quota"}
+          onOpenChange={(open) => setPanel(open ? "quota" : null)}
+        >
+          <PopoverTrigger asChild>
+            <Button
+              variant="ghost"
+              size="xs"
+              className={itemClass}
+              title="查看账户额度"
+            >
+              <Gauge className="size-3.5" />
+              额度
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="end"
+            sideOffset={8}
+            aria-label="额度统计"
+            className="max-h-[min(36rem,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] gap-0 overflow-hidden p-0"
+          >
+            <WorkspaceQuota
+              agents={agents}
+              active={panel === "quota"}
+              onManage={() => navigate("agents")}
+            />
+          </PopoverContent>
+        </Popover>
         {terminalAvailable && (
           <Button
             variant="ghost"
