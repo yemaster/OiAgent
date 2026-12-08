@@ -1,11 +1,15 @@
-import { Trash2 } from "lucide-react";
+import { Trash2, ChevronRight } from "lucide-react";
 import { Choice, IconButton } from "@/components/workspace/shared";
+import { Button } from "@/components/ui/button";
+import { WorkflowAgentSettings } from "./WorkflowAgentSettings";
+import { workflowConfigSummary } from "@/lib/workflowConfig";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   repairSource,
+  downstreamSteps,
   stepNames,
   validateGraph,
   type WorkflowDefinition,
@@ -17,6 +21,7 @@ export function WorkflowNodeSettings({
   selected,
   agents,
   profiles,
+  project = "",
   disabled,
   section,
   onSectionChange,
@@ -28,6 +33,7 @@ export function WorkflowNodeSettings({
   selected: WorkflowStep;
   agents: Agent[];
   profiles: ProviderProfile[];
+  project?: string;
   disabled: boolean;
   section: string;
   onSectionChange: (section: string) => void;
@@ -39,6 +45,20 @@ export function WorkflowNodeSettings({
   const agent = agents.find(
     (a) => a.id === (selected.agentId || definition.defaultAgentId),
   );
+  const automatic =
+    !!definition.collaboration?.enabled &&
+    selected.kind === "agent" &&
+    !selected.agentId;
+  const inherited = definition.collaboration?.enabled
+    ? definition.collaboration.preferences.find((p) => p.agentId === agent?.id)
+    : agent?.id === definition.defaultAgentId
+      ? definition.defaultConfig
+      : undefined;
+  const inheritLabel = definition.collaboration?.enabled
+    ? "跟随协作配置"
+    : agent?.id === definition.defaultAgentId
+      ? "跟随工作流配置"
+      : "沿用程序配置";
   function updateStep(patch: Partial<WorkflowStep>) {
     update({
       steps: definition.steps.map((s) =>
@@ -124,7 +144,13 @@ export function WorkflowNodeSettings({
                         ? {
                             ...s,
                             kind: kind as WorkflowStep["kind"],
+                            permissionMode: null,
                             maxRepairs: 0,
+                            unlimitedRepairs: false,
+                            repairTargetId: null,
+                            reviewMode: kind === "review" ? "agent" : undefined,
+                            permission:
+                              kind === "review" ? "read-only" : s.permission,
                           }
                         : s,
                     ),
@@ -142,6 +168,42 @@ export function WorkflowNodeSettings({
               />
             </div>
           </div>
+          {(selected.kind === "agent" || selected.reviewMode === "agent") && (
+            <Button
+              variant="outline"
+              className="h-auto w-full justify-between gap-3 py-3 text-left font-normal"
+              onClick={() => onSectionChange("execution")}
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-sm">
+                  {automatic ? "按协作分工派发" : agent?.name || "选择 Agent"}
+                </span>
+                <span className="mt-1 block truncate text-xs text-muted-foreground">
+                  {automatic
+                    ? "使用所派发 Agent 的配置"
+                    : workflowConfigSummary(
+                        {
+                          ...inherited,
+                          ...selected,
+                          model: selected.model || inherited?.model,
+                          providerId:
+                            selected.providerId || inherited?.providerId,
+                          modelOptions:
+                            selected.modelOptions ?? inherited?.modelOptions,
+                          permissionMode:
+                            selected.permissionMode ||
+                            (selected.permission === "read-only"
+                              ? "read-only"
+                              : inherited?.permissionMode),
+                        },
+                        agent,
+                        profiles,
+                      )}
+                </span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+            </Button>
+          )}
           <div className="space-y-2">
             <Label htmlFor="workflow-step-prompt">
               {selected.kind === "agent"
@@ -150,7 +212,7 @@ export function WorkflowNodeSettings({
                   ? "需要确认的事项"
                   : selected.kind === "condition"
                     ? "判断条件（是 / 否）"
-                    : "检查标准"}
+                    : "验收 Prompt"}
             </Label>
             <Textarea
               id="workflow-step-prompt"
@@ -165,7 +227,9 @@ export function WorkflowNodeSettings({
                   ? "此路径等待人工确认，其他独立路径继续执行。"
                   : selected.kind === "condition"
                     ? "LLM 根据前置结果判断条件，选择“是”或“否”路径。证据不足时暂停，不猜测。"
-                    : "LLM 对照前置节点的输出检查结果；不会自行读取文件或执行测试。"}
+                    : selected.reviewMode === "agent"
+                      ? "Agent 独立核验，通过后继续；不通过时按返工设置处理。"
+                      : "LLM 对照前序输出验收，不读取文件或执行测试。"}
             </p>
           </div>
         </TabsContent>
@@ -173,7 +237,28 @@ export function WorkflowNodeSettings({
           value="execution"
           className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4"
         >
-          {selected.kind === "agent" && (
+          {selected.kind === "review" && (
+            <div className="space-y-2">
+              <Label>验收方式</Label>
+              <Choice
+                className="w-full"
+                label="验收方式"
+                value={selected.reviewMode || "llm"}
+                onChange={(value) =>
+                  updateStep({
+                    reviewMode: value as "agent" | "llm",
+                    permission: "read-only",
+                    permissionMode: null,
+                  })
+                }
+                options={[
+                  { value: "agent", label: "Agent 验收" },
+                  { value: "llm", label: "内置 LLM 检查" },
+                ]}
+              />
+            </div>
+          )}
+          {(selected.kind === "agent" || selected.reviewMode === "agent") && (
             <>
               <div className="grid gap-4">
                 <div className="space-y-2">
@@ -187,14 +272,31 @@ export function WorkflowNodeSettings({
                         agentId: agentId === "inherit" ? "" : agentId,
                         model: "",
                         providerId: null,
+                        modelOptions: null,
+                        permissionMode: null,
                       })
                     }
                     options={[
-                      { value: "inherit", label: "使用工作流默认 Agent" },
-                      ...agents.map((a) => ({
-                        value: a.id,
-                        label: a.name,
-                      })),
+                      {
+                        value: "inherit",
+                        label:
+                          definition.collaboration?.enabled &&
+                          selected.kind === "agent"
+                            ? "按协作偏好派发"
+                            : "使用工作流默认 Agent",
+                      },
+                      ...agents
+                        .filter(
+                          (a) =>
+                            !definition.collaboration?.enabled ||
+                            definition.collaboration.preferences.some(
+                              (p) => p.agentId === a.id,
+                            ),
+                        )
+                        .map((a) => ({
+                          value: a.id,
+                          label: a.name,
+                        })),
                       ...(!agents.some((a) => a.id === selected.agentId) &&
                       selected.agentId
                         ? [
@@ -207,107 +309,131 @@ export function WorkflowNodeSettings({
                     ]}
                   />
                 </div>
+              </div>
+              {automatic ? (
                 <div className="space-y-2">
-                  <Label>执行权限</Label>
+                  <Label>任务权限</Label>
                   <Choice
-                    className="w-full min-w-0"
+                    className="w-full"
                     label="步骤执行权限"
                     value={selected.permission}
                     onChange={(permission) => updateStep({ permission })}
                     options={[
                       { value: "read-only", label: "只读 / 计划" },
-                      { value: "workspace-write", label: "允许修改项目" },
+                      {
+                        value: "workspace-write",
+                        label: "允许写入 · 使用协作配置",
+                      },
                     ]}
                   />
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    模型、思考深度和 API 跟随所派发 Agent 的配置。选择固定 Agent
+                    可单独设置。
+                  </p>
                 </div>
-              </div>
-              <div className="space-y-4 border-t pt-4 text-sm">
-                <div className="grid gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="workflow-step-model">模型（可选）</Label>
-                    <Input
-                      id="workflow-step-model"
-                      value={selected.model}
-                      onChange={(e) => updateStep({ model: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="workflow-step-timeout">
-                      执行时限（分钟，可选）
-                    </Label>
-                    <Input
-                      id="workflow-step-timeout"
-                      type="number"
-                      min={1}
-                      max={4294967295}
-                      step={1}
-                      placeholder="不限制"
-                      value={selected.executionTimeoutMinutes ?? ""}
-                      onChange={(e) =>
-                        updateStep({
-                          executionTimeoutMinutes:
-                            e.target.value === ""
-                              ? null
-                              : Number(e.target.value),
-                        })
-                      }
-                    />
-                    <p className="text-xs leading-5 text-muted-foreground">
-                      留空不限制；设置后，超时会停止当前步骤。
-                    </p>
-                  </div>
-                  {agent?.kind === "claude" && (
-                    <div className="space-y-2">
-                      <Label>Claude Code API</Label>
-                      <Choice
-                        className="w-full min-w-0"
-                        label="步骤 API"
-                        value={selected.providerId || "local"}
-                        onChange={(id) =>
-                          updateStep({
-                            providerId: id === "local" ? null : id,
-                          })
-                        }
-                        options={[
-                          { value: "local", label: "本机配置" },
-                          ...profiles.map((p) => ({
-                            value: p.id,
-                            label: p.name,
-                          })),
-                        ]}
-                      />
-                    </div>
-                  )}
+              ) : (
+                agent && (
+                  <WorkflowAgentSettings
+                    agent={agent}
+                    project={project}
+                    profiles={profiles}
+                    value={selected}
+                    inherited={inherited}
+                    inheritLabel={inheritLabel}
+                    scope={selected.permission}
+                    readOnly={selected.kind === "review"}
+                    disabled={disabled}
+                    onChange={updateStep}
+                  />
+                )
+              )}
+              <details className="space-y-3 border-t pt-4 text-sm">
+                <summary className="cursor-pointer text-muted-foreground">
+                  执行时限
+                </summary>
+                <div className="space-y-2">
+                  <Label htmlFor="workflow-step-timeout">
+                    最长执行时间（分钟）
+                  </Label>
+                  <Input
+                    id="workflow-step-timeout"
+                    type="number"
+                    min={1}
+                    max={4294967295}
+                    step={1}
+                    placeholder="不限制"
+                    value={selected.executionTimeoutMinutes ?? ""}
+                    onChange={(e) =>
+                      updateStep({
+                        executionTimeoutMinutes:
+                          e.target.value === "" ? null : Number(e.target.value),
+                      })
+                    }
+                  />
                 </div>
-              </div>
+              </details>
             </>
           )}
           {selected.kind === "review" && (
-            <div className="space-y-2">
-              <Label>检查未通过时</Label>
-              <Choice
-                className="w-full min-w-0"
-                label="检查失败处理"
-                value={String(selected.maxRepairs)}
-                onChange={(v) => updateStep({ maxRepairs: Number(v) })}
-                options={[
-                  { value: "0", label: "暂停，等待处理" },
-                  ...(repairSource(definition, selected.id)
-                    ? [
-                        {
-                          value: "1",
-                          label: "让上一步 Agent 返工，最多 1 次",
-                        },
-                        {
-                          value: "2",
-                          label: "让上一步 Agent 返工，最多 2 次",
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-              <p className="text-xs text-muted-foreground">
-                超过返工次数后暂停；返工沿用上一步的权限和 API。
+            <div className="space-y-4 border-t pt-4">
+              <div className="space-y-2">
+                <Label>返工目标</Label>
+                <Choice
+                  className="w-full"
+                  label="返工目标"
+                  value={selected.repairTargetId || "previous"}
+                  onChange={(id) =>
+                    updateStep({
+                      repairTargetId: id === "previous" ? null : id,
+                    })
+                  }
+                  options={[
+                    { value: "previous", label: "紧邻的前序 Agent" },
+                    ...definition.steps
+                      .filter(
+                        (s) =>
+                          s.kind === "agent" &&
+                          downstreamSteps(definition, s.id).has(selected.id),
+                      )
+                      .map((s) => ({ value: s.id, label: s.title })),
+                  ]}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>检查未通过时</Label>
+                <Choice
+                  className="w-full"
+                  label="检查失败处理"
+                  value={
+                    selected.unlimitedRepairs
+                      ? "unlimited"
+                      : String(selected.maxRepairs)
+                  }
+                  onChange={(value) =>
+                    updateStep({
+                      unlimitedRepairs: value === "unlimited",
+                      maxRepairs: value === "unlimited" ? 0 : Number(value),
+                    })
+                  }
+                  options={[
+                    { value: "0", label: "暂停，等待处理" },
+                    ...(repairSource(definition, selected.id)
+                      ? [
+                          ...[...new Set([1, 2, 3, 5, 10, selected.maxRepairs])]
+                            .filter((n) => n > 0)
+                            .sort((a, b) => a - b)
+                            .map((n) => ({
+                              value: String(n),
+                              label: `自动返工，最多 ${n} 次`,
+                            })),
+                          { value: "unlimited", label: "自动返工，无限次" },
+                        ]
+                      : []),
+                  ]}
+                />
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">
+                接续原会话，重跑受影响的后续节点；人工确认需重新确认。可随时暂停或停止。
               </p>
             </div>
           )}

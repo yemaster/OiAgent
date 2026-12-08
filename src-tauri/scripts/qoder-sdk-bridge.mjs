@@ -121,6 +121,10 @@ export async function bridge(
     }
   }
   const options = queryOptions(args);
+  if (process.env.OIAGENT_WORKFLOW_MCP) {
+    options.mcpServers = JSON.parse(process.env.OIAGENT_WORKFLOW_MCP);
+    options.allowedTools = ["mcp__oiagent_workflow__workflow_read", "mcp__oiagent_workflow__whiteboard_read", "mcp__oiagent_workflow__whiteboard_publish", "mcp__oiagent_workflow__workflow_adjust"];
+  }
   const close = () =>
     (closing ??= (async () => {
       ended = true;

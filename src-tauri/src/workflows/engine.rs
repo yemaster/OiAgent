@@ -115,10 +115,19 @@ pub(super) fn output(dir: &std::path::Path, id: &str) -> String {
     let _ = file.seek(SeekFrom::Start(length.saturating_sub(256000)));
     let mut bytes = Vec::new();
     let _ = file.take(256000).read_to_end(&mut bytes);
-    let text = crate::transcript::coalesce(String::from_utf8_lossy(&bytes)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Message>(line).ok()))
+    let messages = crate::transcript::coalesce(
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Message>(line).ok())
+            .filter(|message| message.parent_call_id.is_none()),
+    );
+    let turn = messages
+        .iter()
+        .rposition(|m| m.role == "user")
+        .map_or(0, |i| i + 1);
+    let text = messages
         .into_iter()
+        .skip(turn)
         .filter(|m| m.role == "assistant" && m.tool.is_none())
         .map(|m| m.text)
         .collect::<Vec<_>>()
@@ -133,7 +142,9 @@ fn context(run: &Run) -> serde_json::Value {
 // Status alone is insufficient: an SDK result may close stdin before the process
 // and its output readers finish. Keep the node attached until runtime settles it.
 pub(super) fn child_live(state: &AppState, id: &str) -> bool {
-    state.children.lock().unwrap().contains_key(id) || crate::approvals::live(state, id) || crate::supervision::live(state, id)
+    state.children.lock().unwrap().contains_key(id)
+        || crate::approvals::live(state, id)
+        || crate::supervision::live(state, id)
 }
 
 pub(super) fn request<R: tauri::Runtime>(
@@ -233,9 +244,11 @@ fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Result<(), Str
                 let prompt = crate::llm_prompts::agent_task(input);
                 let child = continuation::create_child(&state, &current, current.cursor, prompt)?;
                 current.steps[current.cursor].resume_task_id = None;
-                current.steps[current.cursor]
-                    .task_ids
-                    .push(child.id.clone());
+                if current.steps[current.cursor].task_ids.last() != Some(&child.id) {
+                    current.steps[current.cursor]
+                        .task_ids
+                        .push(child.id.clone());
+                }
                 save_run(app, current.clone())?;
                 // Cancellation takes the same gate: no process can launch after it returns.
                 runtime::start(app.clone(), child.id.clone())?;
@@ -355,9 +368,7 @@ fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Result<(), Str
                 && index > 0
                 && latest.steps[index - 1].attempts < 10
             {
-                latest.steps[index].repairs += 1;
-                latest.steps[index].status = "pending".into();
-                latest.steps[index - 1].status = "pending".into();
+                rework::reset(&mut latest, index, index - 1);
                 latest.cursor -= 1;
             } else {
                 latest.steps[index].status = "failed".into();

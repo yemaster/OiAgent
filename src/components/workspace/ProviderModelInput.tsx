@@ -16,6 +16,7 @@ export function ProviderModelInput({
   onChange,
   models,
   hideLabel = false,
+  placeholder = "输入模型 ID，或从列表选择",
 }: {
   id: string;
   label: string;
@@ -23,6 +24,7 @@ export function ProviderModelInput({
   onChange: (value: string) => void;
   models: RemoteModel[];
   hideLabel?: boolean;
+  placeholder?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -39,7 +41,7 @@ export function ProviderModelInput({
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="输入模型 ID，或从列表选择"
+          placeholder={placeholder}
         />
         <Popover
           open={open}

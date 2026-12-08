@@ -8,6 +8,7 @@ use std::{
 };
 
 pub struct AppState {
+    pub workflow_mcp: Mutex<crate::workflows::mcp::Hub>,
     pub storage_lock: Mutex<()>,
     pub schedule_lock: Mutex<()>,
     pub supervision_workers: Mutex<std::collections::HashSet<String>>,
@@ -88,7 +89,12 @@ impl AppState {
                 return true;
             };
             for suffix in suffixes {
-                if !task.id.is_empty() && task.id.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c)) {
+                if !task.id.is_empty()
+                    && task
+                        .id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+                {
                     let path = dir.join("logs").join(format!("{}.{suffix}", task.id));
                     if crate::storage::files::secure(&dir, &path).is_ok() {
                         let _ = std::fs::remove_file(path);
@@ -128,6 +134,7 @@ impl AppState {
             shutdown_complete: std::sync::atomic::AtomicBool::new(false),
             shutting_down: std::sync::atomic::AtomicBool::new(false),
             workflow_lock: Mutex::new(()),
+            workflow_mcp: Mutex::new(Default::default()),
             workflow_workers: Mutex::new(Default::default()),
             project_lock: Mutex::new(()),
             followup_locks: Mutex::new(HashMap::new()),

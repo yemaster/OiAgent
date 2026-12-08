@@ -28,7 +28,11 @@ export function WorkflowReviewActions({
 }) {
   const sources = reviewSources(run, index);
   const [selected, setSelected] = useState("");
-  const source = sources.find((step) => step.id === selected) || sources.at(-1);
+  const source =
+    sources.find(
+      (step) =>
+        step.id === (selected || run.definition.steps[index].repairTargetId),
+    ) || sources.at(-1);
   const state =
     source &&
     run.steps[run.definition.steps.findIndex((step) => step.id === source.id)];

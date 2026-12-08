@@ -1,7 +1,10 @@
 pub(crate) mod artifacts;
+pub(crate) mod collaboration;
 mod continuation;
 mod engine;
+mod execution;
 mod graph;
+pub(crate) mod mcp;
 mod prompts;
 pub(crate) mod rework;
 pub(crate) mod sharing;
@@ -26,6 +29,10 @@ pub struct Step {
     #[serde(default)]
     pub model: String,
     #[serde(default)]
+    pub model_options: Option<crate::model_options::ModelOptions>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
     pub provider_id: Option<String>,
     // Old timeoutMinutes values were implicit defaults, not user opt-ins.
     // Use a new field so existing workflows become unlimited on upgrade.
@@ -34,7 +41,24 @@ pub struct Step {
     #[serde(default)]
     pub max_repairs: u32,
     #[serde(default)]
+    pub unlimited_repairs: bool,
+    #[serde(default)]
+    pub review_mode: Option<String>,
+    #[serde(default)]
+    pub repair_target_id: Option<String>,
+    #[serde(default)]
     pub position: Option<Position>,
+}
+impl Step {
+    pub(super) fn agent_review(&self) -> bool {
+        self.kind == "review" && self.review_mode.as_deref() == Some("agent")
+    }
+    pub(super) fn uses_agent(&self) -> bool {
+        self.kind == "agent" || self.agent_review()
+    }
+    pub(super) fn auto_repair(&self) -> bool {
+        self.unlimited_repairs || self.max_repairs > 0
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Position {
@@ -59,6 +83,10 @@ fn read_only() -> String {
 #[serde(rename_all = "camelCase")]
 pub struct Definition {
     #[serde(default)]
+    pub default_config: execution::Config,
+    #[serde(default)]
+    pub collaboration: collaboration::Config,
+    #[serde(default)]
     pub supervision: crate::supervision::Config,
     #[serde(default)]
     pub id: String,
@@ -78,6 +106,8 @@ pub struct Definition {
 #[serde(rename_all = "camelCase")]
 pub struct StepState {
     #[serde(default)]
+    pub review_passed: Option<bool>,
+    #[serde(default)]
     pub repair_feedback: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_task_id: Option<String>,
@@ -94,6 +124,8 @@ pub struct StepState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
+    #[serde(default)]
+    pub collaboration: collaboration::Session,
     pub id: String,
     pub definition: Definition,
     pub project: String,
@@ -131,6 +163,7 @@ pub fn validate(
     db: &Database,
     require_available: bool,
 ) -> Result<(), String> {
+    collaboration::validate(definition, db, require_available)?;
     if definition.supervision.max_retries > 5 {
         return Err("自动续办上限最多为 5 次".into());
     }
@@ -140,6 +173,19 @@ pub fn validate(
         || definition.goal.len() > 32000
     {
         return Err("请填写工作流名称和目标（名称最多 240 字节，目标最多 32 KB）".into());
+    }
+    if !definition.collaboration.enabled
+        && !definition.default_agent_id.is_empty()
+        && definition.steps.iter().any(|s| {
+            s.uses_agent() && (s.agent_id.is_empty() || s.agent_id == definition.default_agent_id)
+        })
+    {
+        let agent = db
+            .agents
+            .iter()
+            .find(|a| a.id == definition.default_agent_id)
+            .ok_or("默认 Agent 不可用")?;
+        definition.default_config.validate(&agent.kind, db)?;
     }
     if definition.steps.is_empty() || definition.steps.len() > 24 {
         return Err("工作流需要 1–24 个步骤".into());
@@ -159,33 +205,68 @@ pub fn validate(
         if step.execution_timeout_minutes == Some(0) {
             return Err("执行时限需为正整数（分钟），留空不限制".into());
         }
-        if step.max_repairs > 2 {
-            return Err("自动返工最多 2 次".into());
+        if step.max_repairs > 100 {
+            return Err("自动返工可设为 0–100 次或无限次".into());
         }
-        match step.kind.as_str() {
-            "agent" => {
-                if !["read-only", "workspace-write"].contains(&step.permission.as_str()) {
-                    return Err("工作流仅支持只读或项目可写权限".into());
-                }
-                let agent = db
-                    .agents
-                    .iter()
-                    .find(|a| {
-                        a.id == graph::agent_id(definition, step)
-                            && !a.custom
-                            && (!require_available || a.available)
-                    })
-                    .ok_or("步骤中的 Agent 不可用，请重新选择".to_string())?;
-                crate::launch::permission(&agent.kind, &step.permission)?;
-                if let Some(provider) = &step.provider_id {
-                    if agent.kind != "claude" || !db.providers.iter().any(|p| &p.id == provider) {
-                        return Err("步骤中的 Claude Code API 配置不可用".into());
-                    }
-                }
-                if step.max_repairs != 0 {
-                    return Err("返工次数只用于 LLM 检查步骤".into());
+        if step.kind != "review"
+            && (step.unlimited_repairs
+                || step.review_mode.is_some()
+                || step.repair_target_id.is_some())
+        {
+            return Err("验收和返工设置只用于验收节点".into());
+        }
+        if step
+            .review_mode
+            .as_deref()
+            .is_some_and(|v| !["agent", "llm"].contains(&v))
+        {
+            return Err("未知验收方式".into());
+        }
+        if definition.edges.is_none()
+            && (step.agent_review() || step.unlimited_repairs || step.repair_target_id.is_some())
+        {
+            return Err("请在工作流编辑器中保存节点连线后使用 Agent 验收与指定返工".into());
+        }
+        if step.agent_review() && step.permission != "read-only" {
+            return Err("验收 Agent 必须使用只读权限".into());
+        }
+        if step.uses_agent() {
+            if !["read-only", "workspace-write"].contains(&step.permission.as_str()) {
+                return Err("工作流仅支持只读或项目可写权限".into());
+            }
+            let agent = db
+                .agents
+                .iter()
+                .find(|a| {
+                    a.id == if definition.collaboration.enabled
+                        && step.kind == "agent"
+                        && step.agent_id.is_empty()
+                    {
+                        definition.collaboration.preferences[0].agent_id.as_str()
+                    } else {
+                        graph::agent_id(definition, step)
+                    } && !a.custom
+                        && (!require_available || a.available)
+                })
+                .ok_or("步骤中的 Agent 不可用，请重新选择".to_string())?;
+            execution::Config {
+                model: step.model.clone(),
+                model_options: step.model_options.clone(),
+                provider_id: step.provider_id.clone(),
+                permission_mode: step.permission_mode.clone(),
+            }
+            .validate(&agent.kind, db)?;
+            execution::resolve(definition, step, &agent.id, &agent.kind)?;
+            if let Some(provider) = &step.provider_id {
+                if agent.kind != "claude"
+                    || (provider != "local" && !db.providers.iter().any(|p| &p.id == provider))
+                {
+                    return Err("步骤中的 Claude Code API 配置不可用".into());
                 }
             }
+        }
+        match step.kind.as_str() {
+            "agent" if step.max_repairs == 0 => {}
             "approval" => {
                 if step.max_repairs != 0 {
                     return Err("人工确认步骤不能自动返工".into());
@@ -362,11 +443,29 @@ pub fn start<R: tauri::Runtime>(
 }
 pub(crate) fn start_scheduled<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    definition: Definition,
+    mut definition: Definition,
     project: String,
     scheduled_id: Option<String>,
 ) -> Result<Task, String> {
     let state = app.state::<AppState>();
+    if definition.collaboration.enabled {
+        collaboration::api_config(&state)?;
+        if definition.edges.is_none() {
+            definition.edges = Some(
+                definition
+                    .steps
+                    .windows(2)
+                    .enumerate()
+                    .map(|(i, pair)| Edge {
+                        id: format!("sequence-{i}"),
+                        source: pair[0].id.clone(),
+                        target: pair[1].id.clone(),
+                        branch: None,
+                    })
+                    .collect(),
+            );
+        }
+    }
     crate::supervision::validate(&state, &definition.supervision)?;
     let _gate = state.workflow_lock.lock().unwrap();
     let _project = state.project_lock.lock().unwrap();
@@ -383,7 +482,7 @@ pub(crate) fn start_scheduled<R: tauri::Runtime>(
     if definition
         .steps
         .iter()
-        .any(|s| s.kind == "review" || s.kind == "condition")
+        .any(|s| (s.kind == "review" && !s.agent_review()) || s.kind == "condition")
     {
         crate::llm_settings::config(&state)?;
     }
@@ -407,6 +506,15 @@ pub(crate) fn start_scheduled<R: tauri::Runtime>(
         validate(&definition, db, true)?;
         crate::temporary_projects::check_available(db, &project)?;
         db.workflow_runs.push(Run {
+            collaboration: collaboration::Session {
+                automatic_agents: definition
+                    .steps
+                    .iter()
+                    .filter(|s| s.kind == "agent" && s.agent_id.is_empty())
+                    .map(|s| s.id.clone())
+                    .collect(),
+                ..Default::default()
+            },
             id: id.clone(),
             project: project.clone(),
             steps: definition
@@ -625,7 +733,8 @@ pub fn control<R: tauri::Runtime>(
                 next.cursor += 1;
             } else {
                 next.steps[next.cursor].status = "pending".into();
-                next.steps[next.cursor].resume_task_id = None;
+                next.steps[next.cursor].resume_task_id =
+                    next.steps[next.cursor].task_ids.last().cloned();
             }
             next.status = "running".into();
         }
@@ -640,9 +749,9 @@ pub fn control<R: tauri::Runtime>(
             {
                 return Err("返工次数已达上限，请新建运行".into());
             }
-            next.steps[next.cursor].status = "pending".into();
+            let index = next.cursor;
+            rework::reset(&mut next, index, index - 1);
             next.cursor -= 1;
-            next.steps[next.cursor].status = "pending".into();
             next.status = "running".into();
         }
         _ => return Err("当前状态不支持此操作".into()),
@@ -679,6 +788,8 @@ pub fn control<R: tauri::Runtime>(
 /// Restart recovery never replays a process whose side effects are unknown.
 pub fn recover(db: &mut Database, dir: &std::path::Path) {
     for run in &mut db.workflow_runs {
+        run.collaboration.planning = false;
+        run.collaboration.generation += 1;
         if run.status == "waiting" {
             if let Some(task) = db.tasks.iter_mut().find(|t| t.id == run.id) {
                 task.status = "waiting".into();

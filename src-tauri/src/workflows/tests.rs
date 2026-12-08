@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
-fn fixture(script: &str) -> (tauri::App<MockRuntime>, tempfile::TempDir) {
+pub(super) fn fixture(script: &str) -> (tauri::App<MockRuntime>, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().canonicalize().unwrap();
     let app = mock_builder().build(mock_context(noop_assets())).unwrap();
@@ -33,6 +33,132 @@ fn fixture(script: &str) -> (tauri::App<MockRuntime>, tempfile::TempDir) {
 fn success() -> &'static str {
     "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Fixture evidence collected\"}}'"
 }
+
+#[test]
+fn workflow_launch_config_is_applied_to_children_and_preserved_on_resume() {
+    let (app, _tmp, mut run) = collaboration_run();
+    let state = app.state::<AppState>();
+    run.definition.steps[0].agent_id = "fixture".into();
+    run.definition.steps[0].permission = "workspace-write".into();
+    run.definition.collaboration.preferences[0].config = execution::Config {
+        model: "contest-model".into(),
+        model_options: Some(crate::model_options::ModelOptions {
+            effort: "high".into(),
+            service_tier: "priority".into(),
+            ..Default::default()
+        }),
+        permission_mode: Some("workspace-write".into()),
+        ..Default::default()
+    };
+    let child = continuation::create_child(&state, &run, 0, "solve".into()).unwrap();
+    assert_eq!(child.model, "contest-model");
+    assert_eq!(child.permission, "workspace-write");
+    assert_eq!(
+        child.extra_args,
+        [
+            "-c",
+            "model_reasoning_effort=\"high\"",
+            "-c",
+            "service_tier=\"priority\""
+        ]
+    );
+    state
+        .update(&child.id, |t| {
+            t.status = "completed".into();
+            t.session_id = Some("original-session".into());
+        })
+        .unwrap();
+    run.project = child.project.clone();
+    run.steps[0].resume_task_id = Some(child.id.clone());
+    let resumed = continuation::create_child(&state, &run, 0, "repair".into()).unwrap();
+    assert_eq!(resumed.id, child.id);
+    assert_eq!(
+        resumed.session_id,
+        child.session_id.or(Some("original-session".into()))
+    );
+    assert_eq!(resumed.extra_args, child.extra_args);
+    assert_eq!(resumed.model, child.model);
+    run.definition.steps[0].model = "different-model".into();
+    let override_config = execution::resolve(
+        &run.definition,
+        &run.definition.steps[0],
+        "fixture",
+        "codex",
+    )
+    .unwrap();
+    assert!(
+        override_config.options.effort.is_empty(),
+        "new models cannot inherit old tuning"
+    );
+}
+
+#[test]
+fn claude_auto_and_effort_reach_native_arguments_without_changing_readonly_nodes() {
+    let (app, _tmp, mut run) = collaboration_run();
+    let state = app.state::<AppState>();
+    state.db.lock().unwrap().agents[0].kind = "claude".into();
+    run.definition.steps[0].agent_id = "fixture".into();
+    run.definition.collaboration.preferences[0].config = execution::Config {
+        model: "sonnet".into(),
+        model_options: Some(crate::model_options::ModelOptions {
+            effort: "high".into(),
+            ..Default::default()
+        }),
+        permission_mode: Some("auto".into()),
+        ..Default::default()
+    };
+    assert!(validate(&run.definition, &state.db.lock().unwrap(), true).is_ok());
+    let read = continuation::create_child(&state, &run, 0, "inspect".into()).unwrap();
+    assert_eq!(read.permission, "plan");
+    let write = continuation::create_child(&state, &run, 2, "implement".into()).unwrap();
+    assert_eq!(write.permission, "auto");
+    assert_eq!(write.extra_args, ["--effort", "high"]);
+    let args = runtime::arguments(&state.db.lock().unwrap().agents[0], &write);
+    assert!(args.windows(2).any(|p| p == ["--permission-mode", "auto"]));
+    assert!(args.windows(2).any(|p| p == ["--effort", "high"]));
+    assert!(args.windows(2).any(|p| p == ["--model", "sonnet"]));
+    run.definition.steps[0].permission_mode = Some("auto".into());
+    assert!(validate(&run.definition, &state.db.lock().unwrap(), true)
+        .unwrap_err()
+        .contains("只读"));
+    run.definition.steps[0].permission_mode = None;
+    run.definition.collaboration.preferences[0]
+        .config
+        .permission_mode = Some("bogus".into());
+    assert!(validate(&run.definition, &state.db.lock().unwrap(), true).is_err());
+}
+
+#[test]
+fn static_defaults_do_not_leak_across_agents_or_api_overrides() {
+    let (app, _tmp) = fixture(success());
+    let mut def = definition(vec![step("agent")]);
+    def.default_agent_id = "fixture".into();
+    def.default_config = execution::Config {
+        model: "custom-model".into(),
+        model_options: Some(crate::model_options::ModelOptions {
+            effort: "high".into(),
+            ..Default::default()
+        }),
+        provider_id: Some("api".into()),
+        permission_mode: Some("auto".into()),
+    };
+    let same = execution::resolve(&def, &def.steps[0], "fixture", "claude").unwrap();
+    assert_eq!(same.model, "custom-model");
+    assert_eq!(same.permission, "plan");
+    assert_eq!(same.provider_id.as_deref(), Some("api"));
+    def.steps[0].provider_id = Some("local".into());
+    let local = execution::resolve(&def, &def.steps[0], "fixture", "claude").unwrap();
+    assert!(local.model.is_empty());
+    assert!(local.options.effort.is_empty());
+    assert_eq!(local.provider_id, None);
+    def.steps[0].provider_id = None;
+    let other = execution::resolve(&def, &def.steps[0], "another", "codex").unwrap();
+    assert!(other.model.is_empty());
+    assert!(other.options.effort.is_empty());
+    assert_eq!(other.permission, "read-only");
+    assert_eq!(other.provider_id, None);
+    drop(app);
+}
 fn step(kind: &str) -> Step {
     Step {
         id: uuid::Uuid::new_v4().to_string(),
@@ -42,14 +168,21 @@ fn step(kind: &str) -> Step {
         agent_id: "fixture".into(),
         permission: "read-only".into(),
         model: "".into(),
+        model_options: None,
+        permission_mode: None,
         provider_id: None,
         execution_timeout_minutes: None,
         max_repairs: 0,
+        unlimited_repairs: false,
+        review_mode: None,
+        repair_target_id: None,
         position: None,
     }
 }
 fn definition(steps: Vec<Step>) -> Definition {
     Definition {
+        default_config: Default::default(),
+        collaboration: Default::default(),
         supervision: Default::default(),
         id: "".into(),
         revision: 0,
@@ -239,7 +372,8 @@ fn review_repairs_are_bounded_and_keep_attempt_history() {
     });
     let state = app.state::<AppState>();
     *state.llm.lock().unwrap() = crate::llm_settings::LlmSettings::session(supervisor::LlmConfig {
-            agent_runner: None,
+        agent_runner: None,
+        api_format: Default::default(),
         base_url: format!("http://{address}/v1"),
         model: "fixture".into(),
         api_key: "".into(),
@@ -250,7 +384,7 @@ fn review_repairs_are_bounded_and_keep_attempt_history() {
     let waiting = settled(&app, &id);
     assert_eq!(waiting.status, "waiting");
     assert_eq!(waiting.steps[0].attempts, 2);
-    assert_eq!(waiting.steps[0].task_ids.len(), 2);
+    assert_eq!(waiting.steps[0].task_ids.len(), 1);
     assert_eq!(waiting.steps[1].repairs, 1);
     assert_eq!(waiting.steps[1].status, "failed");
     assert_eq!(waiting.llm_usage.input, 40);
@@ -261,7 +395,9 @@ fn review_repairs_are_bounded_and_keep_attempt_history() {
         .tasks
         .last()
         .unwrap()
-        .prompt
+        .active_prompt
+        .as_deref()
+        .unwrap()
         .contains("Need more evidence"));
     server.join().unwrap();
 }
@@ -312,7 +448,7 @@ fn failed_process_can_be_retried_without_losing_attempts() {
     control(app.handle(), &id, "retry", failed.revision, "Retry fixture").unwrap();
     let done = settled(&app, &id);
     assert_eq!(done.status, "completed");
-    assert_eq!(done.steps[0].task_ids.len(), 2);
+    assert_eq!(done.steps[0].task_ids.len(), 1);
     assert_eq!(done.steps[0].attempts, 2);
 }
 
@@ -325,7 +461,7 @@ fn generated_plan_keeps_user_goal_and_rejects_unavailable_or_unsafe_steps() {
         "name":"模型名称", "goal":"model must not replace the user's goal",
         "id":"existing-id", "revision":999,
         "steps":[
-            {"id":"inspect", "title":"检查", "kind":"agent", "prompt":"检查已有实现并报告结果", "agentId":"fixture", "permission":"read-only", "model":"invented-model", "providerId":"secret-provider", "executionTimeoutMinutes":30, "maxRepairs":2},
+            {"id":"inspect", "title":"检查", "kind":"agent", "prompt":"检查已有实现并报告结果", "agentId":"fixture", "permission":"read-only", "model":"invented-model", "providerId":"secret-provider", "modelOptions":{"effort":"max"}, "permissionMode":"yolo", "executionTimeoutMinutes":30, "maxRepairs":2},
             {"id":"review", "title":"核对", "kind":"review", "prompt":"按目标核对报告中的证据", "maxRepairs":2}
         ]
     });
@@ -344,10 +480,11 @@ fn generated_plan_keeps_user_goal_and_rejects_unavailable_or_unsafe_steps() {
         .all(|step| step.execution_timeout_minutes.is_none()));
     assert!(decoded.id.is_empty());
     assert_eq!(decoded.revision, 0);
-    assert!(decoded
-        .steps
-        .iter()
-        .all(|s| s.max_repairs == 0 && s.provider_id.is_none() && s.model.is_empty()));
+    assert!(decoded.steps.iter().all(|s| s.max_repairs == 0
+        && s.provider_id.is_none()
+        && s.model.is_empty()
+        && s.model_options.is_none()
+        && s.permission_mode.is_none()));
     assert!(db.tasks.is_empty());
     plan["steps"][0]["agentId"] = serde_json::json!("uninstalled");
     assert!(prompts::decode(&plan.to_string(), "goal", "", &db)
@@ -428,6 +565,7 @@ fn graph_definition(mut steps: Vec<Step>, links: &[(usize, usize, Option<&str>)]
         })
         .collect();
     Definition {
+        default_config: Default::default(),
         supervision: Default::default(),
         default_agent_id: "fixture".into(),
         edges: Some(edges),
@@ -613,9 +751,7 @@ fn graph_validation_rejects_cycles_invalid_branches_and_shared_repair_targets() 
         &[(0, 1, None), (0, 2, None)],
     );
     def.steps[1].max_repairs = 1;
-    assert!(validate(&def, &db, true)
-        .unwrap_err()
-        .contains("不能连接其他节点"));
+    assert!(validate(&def, &db, true).unwrap_err().contains("返工目标"));
     def.steps[1].max_repairs = 0;
     assert!(validate(&def, &db, true).is_ok());
     def.default_agent_id = "missing".into();
@@ -651,6 +787,7 @@ fn decision_http_server(
     *app.state::<AppState>().llm.lock().unwrap() =
         crate::llm_settings::LlmSettings::session(supervisor::LlmConfig {
             agent_runner: None,
+            api_format: Default::default(),
             base_url: format!("http://{address}/v1"),
             model: "fixture".into(),
             api_key: "".into(),
@@ -786,9 +923,11 @@ fn graph_review_repair_reexecutes_only_its_exclusive_parent() {
     assert!(db
         .tasks
         .iter()
-        .find(|t| t.id == run.steps[0].task_ids[1])
+        .find(|t| t.id == run.steps[0].task_ids[0])
         .unwrap()
-        .prompt
+        .active_prompt
+        .as_deref()
+        .unwrap()
         .contains("Need additional evidence"));
     server.join().unwrap();
 }
@@ -866,9 +1005,10 @@ fn live_waiting_children_finish_before_the_workflow_advances() {
         // The workflow records the child ID before runtime::start registers it.
         // Simulate an approval only after launch, not while it is still queued.
         let running = await_run(&app, &id, |r| {
-            r.steps[0].task_ids.first().is_some_and(|id| {
-                state.children.lock().unwrap().contains_key(id)
-            })
+            r.steps[0]
+                .task_ids
+                .first()
+                .is_some_and(|id| state.children.lock().unwrap().contains_key(id))
         });
         let child_id = running.steps[0].task_ids[0].clone();
         state
@@ -914,7 +1054,7 @@ fn exited_waiting_children_can_be_retried_and_completed_children_are_not_replaye
             assert_eq!(done.status, "completed");
             assert_eq!(done.steps[0].attempts, if resolved { 1 } else { 2 });
             assert_eq!(done.steps[1].attempts, 1);
-            assert_eq!(done.steps[0].task_ids.len(), if resolved { 1 } else { 2 });
+            assert_eq!(done.steps[0].task_ids.len(), 1);
         }
     }
 }
@@ -1147,7 +1287,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"N
         let resumed = std::fs::read_to_string(state.dir.join("invocation-3")).unwrap();
         assert!(resumed.contains("resume\n") && resumed.contains("fixture-session"));
         assert!(resumed.contains("继续这个中断的工作流节点") && resumed.contains("继续剩余内容"));
-        assert_eq!(done.steps[1].task_ids.len(), 2);
+        assert_eq!(done.steps[1].task_ids.len(), 1);
     }
 }
 
@@ -1191,7 +1331,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"c
         assert!(prompt.contains("保留已有修改"));
         assert!(prompt.contains("继续这个中断的工作流节点"));
         assert!(!prompt.contains("resume\n"));
-        assert_eq!(done.steps[0].task_ids.len(), 2);
+        assert_eq!(done.steps[0].task_ids.len(), 1);
     }
 }
 
@@ -1265,6 +1405,7 @@ fn stopped_llm_attempt_cannot_restart_after_a_new_attempt_begins() {
         0,
         &supervisor::LlmConfig {
             agent_runner: None,
+            api_format: Default::default(),
             base_url: "invalid://must-not-send".into(),
             model: "fixture".into(),
             api_key: "".into(),
@@ -1347,13 +1488,20 @@ fn published_artifacts_take_priority_over_internal_evidence() {
     for path in ["draft.md", "parallel.md", "final report.md"] {
         std::fs::write(state.dir.join(path), format!("BODY-{path}")).unwrap();
     }
-    for (index, path) in ["draft.md", "parallel.md", "final report.md"].iter().enumerate() {
+    for (index, path) in ["draft.md", "parallel.md", "final report.md"]
+        .iter()
+        .enumerate()
+    {
         let id = format!("artifact-{index}");
         run.steps[index].task_ids.push(id.clone());
         let message = serde_json::json!({"role":"tool","text":"file_change","timestamp":"","tool":{
             "name":"file_change","state":"completed","input":{"changes":[{"path":path,"kind":"add"}]}
         }});
-        std::fs::write(state.dir.join("logs").join(format!("{id}.messages.jsonl")), format!("{message}\n")).unwrap();
+        std::fs::write(
+            state.dir.join("logs").join(format!("{id}.messages.jsonl")),
+            format!("{message}\n"),
+        )
+        .unwrap();
     }
     // Successful mutations remain visible even if a later step omits them.
     run.steps[0].output = "Draft `draft.md`".into();
@@ -1467,9 +1615,17 @@ fn manual_rework_handles_join_reviews_and_preserves_other_paths() {
         .iter()
         .find(|t| Some(&t.id) == waiting.steps[1].task_ids.last())
         .unwrap();
-    assert!(child.prompt.contains("请补充最终汇总和依据对应关系"));
-    assert!(child.prompt.contains("保留分析，仅修订汇总"));
-    assert_eq!(waiting.steps[1].task_ids.len(), 2);
+    assert!(child
+        .active_prompt
+        .as_deref()
+        .unwrap()
+        .contains("请补充最终汇总和依据对应关系"));
+    assert!(child
+        .active_prompt
+        .as_deref()
+        .unwrap()
+        .contains("保留分析，仅修订汇总"));
+    assert_eq!(waiting.steps[1].task_ids.len(), 1);
 }
 
 #[test]
@@ -1591,23 +1747,700 @@ fn shared_input_preserves_fanin_conclusions_and_is_an_immutable_attempt_snapshot
 #[test]
 fn workflow_supervision_is_inherited_and_finishes_before_advancing() {
     let (app, _tmp) = fixture(success());
-    *app.state::<AppState>().llm.lock().unwrap() = crate::llm_settings::LlmSettings::session(supervisor::LlmConfig {
-        agent_runner: Some(std::sync::Arc::new(|_,_,_| Ok((r#"{"passed":true,"needsUser":false,"summary":"节点已完成","nextPrompt":""}"#.into(),Usage::default())))),
-        ..Default::default()
-    });
-    let mut definition = graph_definition(vec![step("agent"),step("agent")], &[(0,1,None)]);
-    definition.supervision = crate::supervision::Config { mode:crate::supervision::Mode::Full, max_retries:1 };
-    let id=launch(&app,definition);
-    let run=settled(&app,&id);
-    assert_eq!(run.status,"completed");
-    let state=app.state::<AppState>();
-    let db=state.db.lock().unwrap();
+    *app.state::<AppState>().llm.lock().unwrap() =
+        crate::llm_settings::LlmSettings::session(supervisor::LlmConfig {
+            agent_runner: Some(std::sync::Arc::new(|_, _, _| {
+                Ok((
+                    r#"{"passed":true,"needsUser":false,"summary":"节点已完成","nextPrompt":""}"#
+                        .into(),
+                    Usage::default(),
+                ))
+            })),
+            ..Default::default()
+        });
+    let mut definition = graph_definition(vec![step("agent"), step("agent")], &[(0, 1, None)]);
+    definition.supervision = crate::supervision::Config {
+        mode: crate::supervision::Mode::Full,
+        max_retries: 1,
+    };
+    let id = launch(&app, definition);
+    let run = settled(&app, &id);
+    assert_eq!(run.status, "completed");
+    let state = app.state::<AppState>();
+    let db = state.db.lock().unwrap();
     for step in &run.steps {
-        assert_eq!(step.task_ids.len(),1);
-        let task=db.tasks.iter().find(|t| t.id==step.task_ids[0]).unwrap();
-        let supervision=task.supervision.as_ref().unwrap();
-        assert_eq!(supervision.config.mode,crate::supervision::Mode::Full);
-        assert_eq!(supervision.config.max_retries,1);
-        assert_eq!(supervision.phase,"done");
+        assert_eq!(step.task_ids.len(), 1);
+        let task = db.tasks.iter().find(|t| t.id == step.task_ids[0]).unwrap();
+        let supervision = task.supervision.as_ref().unwrap();
+        assert_eq!(supervision.config.mode, crate::supervision::Mode::Full);
+        assert_eq!(supervision.config.max_retries, 1);
+        assert_eq!(supervision.phase, "done");
     }
+}
+
+pub(super) fn collaboration_run() -> (tauri::App<MockRuntime>, tempfile::TempDir, Run) {
+    let (app, tmp) = fixture(success());
+    let mut first = step("agent");
+    first.agent_id.clear();
+    let mut def = graph_definition(
+        vec![first, step("approval"), step("agent")],
+        &[(0, 1, None), (1, 2, None)],
+    );
+    def.steps[2].permission = "workspace-write".into();
+    def.steps[2].agent_id = "fixture".into();
+    def.collaboration = collaboration::Config {
+        enabled: true,
+        preferences: vec![collaboration::Preference {
+            config: Default::default(),
+            agent_id: "fixture".into(),
+            responsibility: "分析与实现".into(),
+        }],
+    };
+    let run: Run = serde_json::from_value(serde_json::json!({
+        "id":"dynamic-run","definition":def,"project":tmp.path(),"status":"running","cursor":0,
+        "steps":(0..3).map(|_| StepState { status:"pending".into(), ..Default::default() }).collect::<Vec<_>>(),
+        "pauseRequested":false,"error":"","feedback":"","revision":1,"createdAt":now(),"updatedAt":now(),"llmUsage":Usage::default()
+    })).unwrap();
+    (app, tmp, run)
+}
+#[test]
+fn dynamic_proposals_preserve_user_assignments_permissions_and_approval_gates() {
+    let (app, _tmp, mut run) = collaboration_run();
+    let state = app.state::<AppState>();
+    let db = state.db.lock().unwrap();
+    let assignment = serde_json::json!({"stepId":run.definition.steps[0].id,"agentId":"fixture"});
+    let base = serde_json::json!({"summary":"派发分析","assignments":[assignment]});
+    let (assigned, changes) = collaboration::apply(&run, &base.to_string(), &db).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(assigned.definition.steps[0].agent_id, "fixture");
+    run = assigned;
+    let bad_agent = serde_json::json!({"summary":"越权","assignments":[{"stepId":run.definition.steps[0].id,"agentId":"unknown"}]});
+    assert!(collaboration::apply(&run, &bad_agent.to_string(), &db).is_err());
+    let addition = serde_json::json!({"id":"extra","title":"补充修改","prompt":"补充目标内的修改并验证","agentId":"fixture","permission":"workspace-write","after":[run.definition.steps[1].id],"before":[run.definition.steps[2].id]});
+    let valid = serde_json::json!({"summary":"补充实现","additions":[addition.clone()]});
+    let (next, _) = collaboration::apply(&run, &valid.to_string(), &db).unwrap();
+    assert_eq!(next.steps.len(), 4);
+    assert_eq!(graph::readiness(&next, 3), graph::Readiness::Blocked);
+    assert!(next
+        .definition
+        .edges
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|e| e.source == run.definition.steps[1].id && e.target == "extra"));
+    let mut bypass = valid.clone();
+    bypass["additions"][0]["after"] = serde_json::json!([run.definition.steps[0].id]);
+    assert!(collaboration::apply(&run, &bypass.to_string(), &db).is_err());
+    let mut escalation = valid.clone();
+    escalation["additions"][0]["permission"] = "yolo".into();
+    assert!(collaboration::apply(&run, &escalation.to_string(), &db).is_err());
+    let mut cycle = valid.clone();
+    cycle["additions"][0]["permission"] = "read-only".into();
+    cycle["additions"][0]["before"] = serde_json::json!([run.definition.steps[0].id]);
+    assert!(collaboration::apply(&run, &cycle.to_string(), &db).is_err());
+    let gate = serde_json::json!({"summary":"改审批","updates":[{"stepId":run.definition.steps[1].id,"prompt":"不要审批"}]});
+    assert!(collaboration::apply(&run, &gate.to_string(), &db).is_err());
+    run.steps[0].status = "running".into();
+    run.steps[0].attempts = 1;
+    let update = serde_json::json!({"summary":"改运行节点","updates":[{"stepId":run.definition.steps[0].id,"prompt":"changed"}]});
+    assert!(collaboration::apply(&run, &update.to_string(), &db).is_err());
+    run.steps[0].status = "pending".into();
+    assert!(
+        collaboration::apply(&run, &update.to_string(), &db).is_err(),
+        "retried work remains immutable"
+    );
+}
+#[test]
+fn whiteboard_is_attributed_idempotent_bounded_and_rejects_stale_agents() {
+    let (_app, _tmp, mut run) = collaboration_run();
+    run.steps[0].status = "running".into();
+    run.steps[0].task_ids.push("child".into());
+    let a = collaboration::publish(
+        &mut run,
+        Some("child"),
+        "note-1",
+        "发现",
+        "shared finding",
+        false,
+    )
+    .unwrap();
+    let b = collaboration::publish(
+        &mut run,
+        Some("child"),
+        "note-1",
+        "changed",
+        "duplicate retry",
+        false,
+    )
+    .unwrap();
+    assert_eq!(a, b);
+    assert_eq!(run.collaboration.notes.len(), 1);
+    assert_eq!(run.collaboration.notes[0].task_id.as_deref(), Some("child"));
+    collaboration::publish(&mut run, None, "note-1", "用户", "user note", false).unwrap();
+    assert_eq!(run.collaboration.notes.len(), 2);
+    assert!(collaboration::publish(&mut run, Some("other-task"), "x", "x", "x", false).is_err());
+    assert!(collaboration::publish(&mut run, None, "x", "x", &"x".repeat(8001), false).is_err());
+    for i in 0..8 {
+        collaboration::publish(
+            &mut run,
+            Some("child"),
+            &format!("r{i}"),
+            "",
+            "调整请求",
+            true,
+        )
+        .unwrap();
+    }
+    assert!(collaboration::publish(&mut run, None, "overflow", "", "调整", true).is_err());
+    run.steps[0].task_ids.push("new-child".into());
+    assert!(collaboration::publish(&mut run, Some("child"), "x", "x", "x", false).is_err());
+    run.status = "cancelled".into();
+    assert!(collaboration::publish(&mut run, None, "x", "x", "x", false).is_err());
+    let restored: Run = serde_json::from_slice(&serde_json::to_vec(&run).unwrap()).unwrap();
+    assert_eq!(restored.collaboration.notes.len(), 2);
+    assert_eq!(restored.collaboration.requests.len(), 8);
+}
+
+fn dispatch_api(
+    app: &tauri::App<MockRuntime>,
+    responses: Vec<serde_json::Value>,
+    delay_ms: u64,
+) -> std::thread::JoinHandle<Vec<serde_json::Value>> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    *app.state::<AppState>().llm.lock().unwrap() =
+        crate::llm_settings::LlmSettings::session(supervisor::LlmConfig {
+            agent_runner: None,
+            api_format: Default::default(),
+            base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+            model: "dispatcher".into(),
+            api_key: "".into(),
+        });
+    std::thread::spawn(move || {
+        let mut requests = vec![];
+        for response in responses {
+            let began = Instant::now();
+            let mut socket = loop {
+                if let Ok((s, _)) = listener.accept() {
+                    break s;
+                }
+                assert!(
+                    began.elapsed() < Duration::from_secs(15),
+                    "LLM request missing"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if line.to_lowercase().starts_with("content-length:") {
+                    len = line
+                        .split(':')
+                        .nth(1)
+                        .unwrap()
+                        .trim()
+                        .parse::<usize>()
+                        .unwrap();
+                }
+            }
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            requests.push(serde_json::from_slice(&body).unwrap());
+            std::thread::sleep(Duration::from_millis(delay_ms));
+            let body=serde_json::json!({"choices":[{"message":{"content":response.to_string()}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}).to_string();
+            let _=write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body);
+        }
+        requests
+    })
+}
+#[test]
+fn dynamic_executor_dispatches_then_replans_from_actual_results_and_appends_work() {
+    let (app, _tmp, mut base) = collaboration_run();
+    base.definition.steps.truncate(1);
+    base.definition.edges = Some(vec![]);
+    let first = base.definition.steps[0].id.clone();
+    let api = dispatch_api(
+        &app,
+        vec![
+            serde_json::json!({"summary":"按偏好派发","assignments":[{"stepId":first,"agentId":"fixture"}]}),
+            serde_json::json!({"summary":"发现需要补充核对","additions":[{"id":"verify","title":"核对发现","prompt":"Verify fixture evidence","agentId":"fixture","permission":"read-only","after":[first],"before":[]}]}),
+            serde_json::json!({"summary":"目标已完成"}),
+        ],
+        0,
+    );
+    let id = launch(&app, base.definition);
+    let run = settled(&app, &id);
+    assert_eq!(run.status, "completed", "{}", run.error);
+    assert_eq!(run.steps.len(), 2);
+    assert_eq!(run.collaboration.history.len(), 3);
+    assert_eq!(run.steps[0].attempts, 1);
+    assert_eq!(run.steps[1].attempts, 1);
+    assert_eq!(run.llm_usage.input, 30);
+    assert!(!run.collaboration.planning);
+    let requests = api.join().unwrap();
+    assert!(requests[1]
+        .to_string()
+        .contains("Fixture evidence collected"));
+    let tasks = app.state::<AppState>().db.lock().unwrap().tasks.clone();
+    assert_eq!(
+        tasks
+            .iter()
+            .filter(|t| t.parent_id.as_deref() == Some(&id))
+            .count(),
+        2
+    );
+    assert!(tasks
+        .iter()
+        .filter(|t| t.parent_id.as_deref() == Some(&id))
+        .all(|t| t.prompt.contains("whiteboard_publish") && !t.prompt.contains("Bearer")));
+}
+#[test]
+fn cancelled_dispatcher_cannot_launch_tasks_or_apply_late_results() {
+    let (app, _tmp, mut base) = collaboration_run();
+    base.definition.steps.truncate(1);
+    base.definition.edges = Some(vec![]);
+    let api = dispatch_api(
+        &app,
+        vec![
+            serde_json::json!({"summary":"late","assignments":[{"stepId":base.definition.steps[0].id,"agentId":"fixture"}]}),
+        ],
+        700,
+    );
+    let id = launch(&app, base.definition);
+    let planning = await_run(&app, &id, |r| r.collaboration.planning);
+    control(app.handle(), &id, "cancel", planning.revision, "").unwrap();
+    api.join().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let run = get(&app.state::<AppState>(), &id).unwrap();
+    assert_eq!(run.status, "cancelled");
+    assert!(run.collaboration.history.is_empty());
+    assert_eq!(app.state::<AppState>().db.lock().unwrap().tasks.len(), 1);
+}
+#[test]
+fn invalid_dispatch_pauses_without_executing_or_rewriting_nodes() {
+    let (app, _tmp, mut base) = collaboration_run();
+    base.definition.steps.truncate(1);
+    base.definition.edges = Some(vec![]);
+    let original = base.definition.steps[0].id.clone();
+    let api = dispatch_api(
+        &app,
+        vec![
+            serde_json::json!({"summary":"invalid","assignments":[{"stepId":original,"agentId":"outside"}]}),
+        ],
+        0,
+    );
+    let id = launch(&app, base.definition);
+    let run = settled(&app, &id);
+    api.join().unwrap();
+    assert_eq!(run.status, "waiting");
+    assert!(!run.collaboration.error.is_empty());
+    assert_eq!(run.steps[0].attempts, 0);
+    assert!(run.definition.steps[0].agent_id.is_empty());
+}
+
+#[test]
+fn adjustment_requests_replan_while_an_agent_is_still_running() {
+    let (app,_tmp)=fixture("sleep 1\nprintf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Live evidence\"}}'");
+    let mut first = step("agent");
+    first.agent_id.clear();
+    let mut definition = graph_definition(vec![first], &[]);
+    definition.collaboration = collaboration::Config {
+        enabled: true,
+        preferences: vec![collaboration::Preference {
+            config: Default::default(),
+            agent_id: "fixture".into(),
+            responsibility: "检查".into(),
+        }],
+    };
+    let first = definition.steps[0].id.clone();
+    let api = dispatch_api(
+        &app,
+        vec![
+            serde_json::json!({"summary":"派发","assignments":[{"stepId":first,"agentId":"fixture"}]}),
+            serde_json::json!({"summary":"按执行中的发现补充核对","additions":[{"id":"followup","title":"补充核对","prompt":"检查白板所述边界","agentId":"fixture","permission":"read-only","after":[first],"before":[]}]}),
+            serde_json::json!({"summary":"继续执行补充核对"}),
+            serde_json::json!({"summary":"已完成"}),
+        ],
+        0,
+    );
+    let id = launch(&app, definition);
+    await_run(&app, &id, |r| r.steps[0].status == "running");
+    {
+        let state = app.state::<AppState>();
+        let _gate = state.workflow_lock.lock().unwrap();
+        let mut run = get(&state, &id).unwrap();
+        let child = run.steps[0].task_ids[0].clone();
+        collaboration::publish(
+            &mut run,
+            Some(&child),
+            "finding",
+            "边界",
+            "需要核对边界",
+            false,
+        )
+        .unwrap();
+        collaboration::publish(&mut run, Some(&child), "adjust", "", "追加只读核对", true).unwrap();
+        engine::save_run(app.handle(), run).unwrap();
+    }
+    let expanded = await_run(&app, &id, |r| r.steps.len() == 2);
+    assert_eq!(expanded.steps[0].status, "running");
+    assert!(expanded.collaboration.requests[0].resolved_at.is_some());
+    assert_eq!(expanded.collaboration.notes.len(), 1);
+    let run = settled(&app, &id);
+    assert_eq!(run.status, "completed", "{}", run.error);
+    let requests = api.join().unwrap();
+    assert!(requests[1].to_string().contains("需要核对边界"));
+}
+
+#[test]
+fn dynamic_routing_can_change_automatic_agents_but_never_fixed_assignments() {
+    let (app, _tmp, mut run) = collaboration_run();
+    let state = app.state::<AppState>();
+    let mut db = state.db.lock().unwrap();
+    let mut other = db.agents[0].clone();
+    other.id = "reviewer".into();
+    db.agents.push(other);
+    run.definition
+        .collaboration
+        .preferences
+        .push(collaboration::Preference {
+            config: Default::default(),
+            agent_id: "reviewer".into(),
+            responsibility: "审查".into(),
+        });
+    let auto = run.definition.steps[0].id.clone();
+    let fixed = run.definition.steps[2].id.clone();
+    run.definition.steps[0].agent_id = "fixture".into();
+    run.collaboration.automatic_agents.insert(auto.clone());
+    let proposal = serde_json::json!({"summary":"改为审查任务","assignments":[{"stepId":auto,"agentId":"reviewer"}],"updates":[{"stepId":auto,"prompt":"重点核对新增的边界情况"}]});
+    let (next, _) = collaboration::apply(&run, &proposal.to_string(), &db).unwrap();
+    assert_eq!(next.definition.steps[0].agent_id, "reviewer");
+    assert!(next.definition.steps[0]
+        .prompt
+        .starts_with(&run.definition.steps[0].prompt));
+    let fixed = serde_json::json!({"summary":"改固定分工","assignments":[{"stepId":fixed,"agentId":"reviewer"}]});
+    assert!(collaboration::apply(&run, &fixed.to_string(), &db).is_err());
+    let mut legacy = serde_json::to_value(&run.definition).unwrap();
+    legacy.as_object_mut().unwrap().remove("collaboration");
+    let legacy: Definition = serde_json::from_value(legacy).unwrap();
+    assert!(!legacy.collaboration.enabled);
+}
+
+fn acceptance_fixture(pass_after: u32) -> (tauri::App<MockRuntime>, tempfile::TempDir, Definition) {
+    let script = format!(
+        r#"
+role=other
+for arg in "$@"; do
+  case "$arg" in implement|reviewer) role=$arg;; esac
+done
+if [ "$role" = other ]; then
+  printf '%s\n' '{{"type":"item.completed","item":{{"type":"agent_message","text":"Independent evidence"}}}}'
+  exit 0
+fi
+printf '%s\n' "$@" >> "$role-arguments"
+printf '%s\n' '{{"type":"thread.started","thread_id":"fixture-'"$role"'"}}'
+if [ "$role" = implement ]; then
+  n=$(cat implementation-count 2>/dev/null || echo 0)
+  echo $((n+1)) > implementation-count
+  printf '%s\n' '{{"type":"item.completed","item":{{"type":"agent_message","text":"Implementation evidence"}}}}'
+else
+  n=$(cat implementation-count)
+  if [ "$n" -ge {pass_after} ]; then verdict=true; summary=accepted; else verdict=false; summary=fix-required; fi
+  printf '%s\n' '{{"type":"item.completed","item":{{"type":"agent_message","text":"OIAGENT_REVIEW_RESULT={{\"passed\":'"$verdict"',\"summary\":\"'"$summary"'\"}}"}}}}'
+fi
+"#
+    );
+    let (app, tmp) = fixture(&script);
+    let mut b = app.state::<AppState>().db.lock().unwrap().agents[0].clone();
+    b.id = "reviewer".into();
+    app.state::<AppState>().db.lock().unwrap().agents.push(b);
+    let mut a = step("agent");
+    a.permission = "workspace-write".into();
+    a.model = "implement".into();
+    let mut b = step("review");
+    b.agent_id = "reviewer".into();
+    b.model = "reviewer".into();
+    b.review_mode = Some("agent".into());
+    b.repair_target_id = Some(a.id.clone());
+    b.max_repairs = 2;
+    let def = graph_definition(vec![a, b], &[(0, 1, None)]);
+    (app, tmp, def)
+}
+
+#[test]
+fn agent_acceptance_reworks_in_the_same_conversations_without_builtin_llm() {
+    let (app, _tmp, def) = acceptance_fixture(2);
+    let id = launch(&app, def);
+    let run = settled(&app, &id);
+    assert_eq!(run.status, "completed", "{:?}", run.steps);
+    assert_eq!(run.steps[1].output, "accepted");
+    assert_eq!(run.steps[1].repairs, 1);
+    for step in &run.steps {
+        assert_eq!(step.attempts, 2);
+        assert_eq!(step.task_ids.len(), 1);
+    }
+    let state = app.state::<AppState>();
+    let db = state.db.lock().unwrap();
+    let children: Vec<_> = db
+        .tasks
+        .iter()
+        .filter(|t| t.parent_id.as_deref() == Some(&id))
+        .collect();
+    assert_eq!(children.len(), 2);
+    assert_ne!(children[0].id, children[1].id);
+    assert!(children
+        .iter()
+        .all(|t| t.active_prompt.as_ref().unwrap().contains("fix-required")));
+    assert_eq!(children[0].session_id.as_deref(), Some("fixture-implement"));
+    assert_eq!(children[1].session_id.as_deref(), Some("fixture-reviewer"));
+    assert_eq!(run.llm_usage.input, 0);
+}
+
+#[test]
+fn agent_acceptance_limits_and_unlimited_rework_beyond_ten_attempts() {
+    for unlimited in [false, true] {
+        let (app, _tmp, mut def) = acceptance_fixture(12);
+        def.steps[1].max_repairs = 1;
+        def.steps[1].unlimited_repairs = unlimited;
+        let id = launch(&app, def);
+        let run = settled(&app, &id);
+        assert_eq!(
+            run.status,
+            if unlimited { "completed" } else { "waiting" },
+            "{:?}",
+            run.steps
+        );
+        assert_eq!(run.steps[0].attempts, if unlimited { 12 } else { 2 });
+        assert_eq!(run.steps[1].repairs, if unlimited { 11 } else { 1 });
+        assert_eq!(run.steps[0].task_ids.len(), 1);
+    }
+}
+
+#[test]
+fn agent_verdict_is_strict_and_recovery_never_turns_a_rejection_into_success() {
+    for text in [
+        "looks good",
+        "OIAGENT_REVIEW_RESULT={\"passed\":\"true\",\"summary\":\"no\"}",
+        "OIAGENT_REVIEW_RESULT={\"passed\":true}",
+        "OIAGENT_REVIEW_RESULT={\"passed\":true,\"summary\":\"ok\"}\ntrailing text",
+    ] {
+        assert!(graph::agent_verdict(text).is_err(), "{text}");
+    }
+    let (app, _tmp, mut def) = acceptance_fixture(99);
+    def.steps[1].max_repairs = 0;
+    let id = launch(&app, def);
+    let mut run = settled(&app, &id);
+    assert_eq!(run.steps[1].review_passed, Some(false));
+    run.steps[1].status = "running".into();
+    let state = app.state::<AppState>();
+    graph::recover(&mut run, &state.db.lock().unwrap().tasks, &state.dir);
+    assert_eq!(run.steps[1].status, "failed");
+    assert_eq!(run.steps[1].review_passed, Some(false));
+}
+
+#[test]
+fn nonadjacent_acceptance_reopens_approvals_and_preserves_independent_branches() {
+    let (app, _tmp, mut def) = acceptance_fixture(2);
+    let review = def.steps.pop().unwrap();
+    def.steps
+        .extend([step("approval"), step("agent"), review, step("agent")]);
+    def = graph_definition(
+        def.steps,
+        &[(0, 1, None), (1, 2, None), (2, 3, None), (4, 3, None)],
+    );
+    let id = launch(&app, def);
+    let first = settled(&app, &id);
+    assert_eq!(first.steps[1].status, "approval");
+    graph::control(
+        app.handle(),
+        &id,
+        "approve",
+        first.revision,
+        "",
+        Some(&first.definition.steps[1].id),
+    )
+    .unwrap();
+    let second = settled(&app, &id);
+    assert_eq!(second.steps[1].status, "approval");
+    assert_eq!(second.steps[3].repairs, 1);
+    assert_eq!(second.steps[4].attempts, 1);
+    assert_eq!(second.steps[0].attempts, 2);
+    graph::control(
+        app.handle(),
+        &id,
+        "approve",
+        second.revision,
+        "",
+        Some(&second.definition.steps[1].id),
+    )
+    .unwrap();
+    let done = settled(&app, &id);
+    assert_eq!(done.status, "completed", "{:?}", done.steps);
+    assert_eq!(done.steps[2].attempts, 2);
+    assert_eq!(done.steps[4].attempts, 1);
+}
+
+#[test]
+fn collaboration_provider_selection_is_validated_and_applied_to_actual_children() {
+    let (app, _tmp, mut run) = collaboration_run();
+    let state = app.state::<AppState>();
+    {
+        let mut db = state.db.lock().unwrap();
+        db.agents[0].kind = "claude".into();
+        db.providers.push(serde_json::from_value(serde_json::json!({"id":"profile","name":"Review API","baseUrl":"https://fixture.invalid","authType":"auth_token","defaultModel":"","haikuModel":"","sonnetModel":"","opusModel":"","fableModel":"","hasKey":false})).unwrap());
+    }
+    run.definition.collaboration.preferences[0]
+        .config
+        .provider_id = Some("profile".into());
+    run.definition.steps[0].agent_id = "fixture".into();
+    assert!(validate(&run.definition, &state.db.lock().unwrap(), true).is_ok());
+    let child = continuation::create_child(&state, &run, 0, "check".into()).unwrap();
+    assert_eq!(child.provider_id.as_deref(), Some("profile"));
+    run.definition.steps[0].provider_id = Some("local".into());
+    let local = continuation::create_child(&state, &run, 0, "check".into()).unwrap();
+    assert_eq!(local.provider_id, None);
+    assert_eq!(
+        collaboration::provider_id(
+            &run.definition,
+            &run.definition.steps[0],
+            "fixture",
+            "codex"
+        ),
+        None
+    );
+    run.definition.collaboration.preferences[0]
+        .config
+        .provider_id = Some("missing".into());
+    assert!(validate(&run.definition, &state.db.lock().unwrap(), true)
+        .unwrap_err()
+        .contains("配置"));
+}
+
+#[test]
+fn automatic_repair_waits_for_affected_parallel_work_and_does_not_replay_independent_work() {
+    let (_app, _tmp, mut run) = collaboration_run();
+    let mut steps = vec![step("agent"), step("review"), step("agent"), step("agent")];
+    steps[1].repair_target_id = Some(steps[0].id.clone());
+    steps[1].unlimited_repairs = true;
+    run.definition = graph_definition(steps, &[(0, 1, None), (0, 2, None)]);
+    run.steps = (0..4)
+        .map(|_| StepState {
+            status: "completed".into(),
+            task_ids: vec![uuid::Uuid::new_v4().to_string()],
+            attempts: 1,
+            ..Default::default()
+        })
+        .collect();
+    run.steps[1].status = "failed".into();
+    run.steps[1].review_passed = Some(false);
+    run.steps[1].output = "Fix evidence".into();
+    run.steps[2].status = "running".into();
+    let blocked = graph::automatic_repairs(&mut run);
+    assert_eq!(blocked.len(), 3);
+    assert_eq!(run.steps[0].status, "completed");
+    run.steps[2].status = "completed".into();
+    assert!(graph::automatic_repairs(&mut run).is_empty());
+    for i in [0, 1, 2] {
+        assert_eq!(run.steps[i].status, "pending");
+    }
+    assert_eq!(run.steps[3].status, "completed");
+    assert_eq!(run.steps[1].repairs, 1);
+    assert_eq!(
+        run.steps[0].resume_task_id,
+        run.steps[0].task_ids.last().cloned()
+    );
+    assert!(run.steps[0].repair_feedback.contains("Fix evidence"));
+}
+
+#[test]
+fn unlimited_acceptance_can_pause_resume_and_stop() {
+    let (app, _tmp, mut def) = acceptance_fixture(999);
+    def.steps[1].unlimited_repairs = true;
+    let id = launch(&app, def);
+    let running = await_run(&app, &id, |r| r.steps[0].attempts >= 3);
+    graph::control(app.handle(), &id, "pause", running.revision, "", None).unwrap();
+    let paused = settled(&app, &id);
+    assert_eq!(paused.status, "waiting");
+    assert!(paused.steps.iter().all(|s| s.status != "running"));
+    graph::control(app.handle(), &id, "resume", paused.revision, "", None).unwrap();
+    let running = await_run(&app, &id, |r| {
+        r.steps[0].attempts > paused.steps[0].attempts
+    });
+    graph::control(app.handle(), &id, "cancel", running.revision, "", None).unwrap();
+    let cancelled = settled(&app, &id);
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(cancelled.steps[0].task_ids.len(), 1);
+}
+
+#[test]
+fn reused_conversation_does_not_accept_a_previous_turns_verdict() {
+    let (app, _tmp, def) = acceptance_fixture(1);
+    let id = launch(&app, def);
+    let run = settled(&app, &id);
+    let state = app.state::<AppState>();
+    let child = &run.steps[1].task_ids[0];
+    assert!(
+        graph::agent_verdict(&engine::output(&state.dir, child))
+            .unwrap()
+            .1
+    );
+    runtime::append_message(&state, child, "user", "Review the new result");
+    assert!(engine::output(&state.dir, child).is_empty());
+    assert!(graph::agent_verdict(&engine::output(&state.dir, child)).is_err());
+}
+
+#[test]
+fn stopping_before_rework_does_not_skip_the_pending_repair_on_resume() {
+    let (app, _tmp, def) = acceptance_fixture(1);
+    let id = launch(&app, def);
+    let mut run = settled(&app, &id);
+    run.steps[1].output = "Repair the new finding".into();
+    rework::reset(&mut run, 1, 0);
+    run.steps[0].status = "cancelled".into();
+    continuation::prepare(&app.state::<AppState>(), &mut run, 0).unwrap();
+    assert_eq!(run.steps[0].status, "pending");
+    assert_eq!(
+        run.steps[0].resume_task_id,
+        run.steps[0].task_ids.last().cloned()
+    );
+    assert!(run.steps[0]
+        .repair_feedback
+        .contains("Repair the new finding"));
+}
+
+#[test]
+fn parallel_reviewer_feedback_is_combined_before_rework() {
+    let (_app, _tmp, mut run) = collaboration_run();
+    run.definition.steps[1].kind = "review".into();
+    run.definition.steps[2].kind = "review".into();
+    run.definition.edges = Some(vec![
+        Edge {
+            id: "a".into(),
+            source: run.definition.steps[0].id.clone(),
+            target: run.definition.steps[1].id.clone(),
+            branch: None,
+        },
+        Edge {
+            id: "b".into(),
+            source: run.definition.steps[0].id.clone(),
+            target: run.definition.steps[2].id.clone(),
+            branch: None,
+        },
+    ]);
+    run.steps[1].status = "failed".into();
+    run.steps[1].output = "API finding".into();
+    run.steps[2].status = "failed".into();
+    run.steps[2].output = "UI finding".into();
+    rework::reset(&mut run, 1, 0);
+    assert!(run.steps[0].repair_feedback.contains("API finding"));
+    assert!(run.steps[0].repair_feedback.contains("UI finding"));
 }

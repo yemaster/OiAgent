@@ -1,5 +1,50 @@
 import type { Agent, Usage } from "./types";
-export type WorkflowStep = {
+import type { ModelOptions } from "./modelOptions";
+export type WorkflowAgentConfig = {
+  model?: string;
+  modelOptions?: ModelOptions | null;
+  providerId?: string | null;
+  permissionMode?: string | null;
+};
+export type WorkflowCollaboration = {
+  enabled: boolean;
+  preferences: (WorkflowAgentConfig & {
+    agentId: string;
+    responsibility: string;
+    providerId?: string | null;
+  })[];
+};
+export type WorkflowCollaborationSession = {
+  notes: {
+    id: string;
+    title: string;
+    content: string;
+    author: string;
+    taskId: string | null;
+    createdAt: string;
+  }[];
+  requests: {
+    id: string;
+    content: string;
+    author: string;
+    taskId: string | null;
+    createdAt: string;
+    resolvedAt: string | null;
+  }[];
+  history: {
+    id: string;
+    summary: string;
+    changes: string[];
+    createdAt: string;
+  }[];
+  planning: boolean;
+  error: string;
+};
+export const supportsCollaboration = (agent: Agent) =>
+  agent.available &&
+  !agent.custom &&
+  ["codex", "claude", "qodercn", "omp"].includes(agent.kind);
+export type WorkflowStep = WorkflowAgentConfig & {
   id: string;
   title: string;
   kind: "agent" | "approval" | "review" | "condition";
@@ -10,6 +55,9 @@ export type WorkflowStep = {
   providerId: string | null;
   executionTimeoutMinutes?: number | null;
   maxRepairs: number;
+  unlimitedRepairs?: boolean;
+  reviewMode?: "llm" | "agent";
+  repairTargetId?: string | null;
   position?: { x: number; y: number };
 };
 export type WorkflowEdge = {
@@ -19,6 +67,8 @@ export type WorkflowEdge = {
   branch?: "true" | "false";
 };
 export type WorkflowDefinition = {
+  defaultConfig?: WorkflowAgentConfig;
+  collaboration?: WorkflowCollaboration;
   supervision?: import("./supervision").SupervisionConfig;
   defaultAgentId?: string;
   edges?: WorkflowEdge[] | null;
@@ -30,6 +80,7 @@ export type WorkflowDefinition = {
   steps: WorkflowStep[];
 };
 export type WorkflowRun = {
+  collaboration?: WorkflowCollaborationSession;
   id: string;
   definition: WorkflowDefinition;
   project: string;
@@ -68,7 +119,7 @@ export type WorkflowEditor = {
 export const stepNames = {
   agent: "Agent 任务",
   approval: "人工确认",
-  review: "LLM 检查",
+  review: "验收",
   condition: "条件分支",
 };
 export const stepStatuses = {
@@ -97,9 +148,46 @@ export function newStep(
     maxRepairs: 0,
   };
 }
+export const workflowTemplates = [
+  { id: "acceptance", name: "实现与验收" },
+  { id: "relay", name: "接力完成" },
+  { id: "parallel", name: "并行审查" },
+  { id: "implement", name: "分析 → 确认 → 实现 → 检查" },
+  { id: "audit", name: "审查 → 确认 → 修复 → 检查" },
+  { id: "branch", name: "检查 → 条件分支 → 汇总" },
+] as const;
+export type WorkflowTemplate = (typeof workflowTemplates)[number]["id"];
+
+export function workflowDraft(
+  agents: Agent[],
+  goal = "",
+  agentId = "",
+  name = "",
+) {
+  const definition = newWorkflow(agents);
+  if (agents.some((a) => a.id === agentId && a.available && !a.custom))
+    definition.defaultAgentId = agentId;
+  return { ...definition, name: name.trim() || goal.trim().slice(0, 32), goal };
+}
+
+export function applyWorkflowTemplate(
+  definition: WorkflowDefinition,
+  agents: Agent[],
+  template: WorkflowTemplate,
+): WorkflowDefinition {
+  const next = newWorkflow(agents, template);
+  return {
+    ...definition,
+    name: definition.name || next.name,
+    steps: next.steps,
+    edges: next.edges,
+    maxParallel: next.maxParallel,
+  };
+}
+
 export function newWorkflow(
   agents: Agent[],
-  preset?: "implement" | "audit" | "parallel" | "branch",
+  preset?: WorkflowTemplate,
 ): WorkflowDefinition {
   const agent = agents.find((a) => a.available && !a.custom)?.id || "";
   const make = (
@@ -113,6 +201,62 @@ export function newWorkflow(
     prompt,
     permission: write ? "workspace-write" : "read-only",
   });
+  if (preset === "acceptance") {
+    const implement = make(
+      "agent",
+      "Agent A · 实现",
+      "根据工作流目标完成代码修改，运行必要的验证并报告结果。收到验收反馈时修复具体问题，保留已经正确的内容。",
+      true,
+    );
+    const review = {
+      ...make(
+        "review",
+        "Agent B · 验收",
+        "独立检查实际代码和验证结果是否满足工作流目标。通过时报告依据；不通过时列出具体问题、文件位置和预期行为。",
+      ),
+      agentId: agent,
+      reviewMode: "agent" as const,
+      repairTargetId: implement.id,
+      maxRepairs: 2,
+    };
+    return asGraph({
+      id: "",
+      revision: 0,
+      name: "实现与验收",
+      goal: "",
+      defaultAgentId: agent,
+      maxParallel: 1,
+      steps: [implement, review],
+    });
+  }
+  if (preset === "relay") {
+    return asGraph({
+      id: "",
+      revision: 0,
+      name: "接力完成",
+      goal: "",
+      defaultAgentId: agent,
+      maxParallel: 1,
+      steps: [
+        make(
+          "agent",
+          "分析",
+          "阅读项目与任务目标，给出实施方案和验收标准。不修改文件。",
+        ),
+        make(
+          "agent",
+          "实现",
+          "接收前序分析，完成目标内的修改并运行相关验证，报告变更与结果。",
+          true,
+        ),
+        make(
+          "agent",
+          "独立复核",
+          "独立检查实际文件、改动与测试证据，报告问题或通过的依据。不修改文件。",
+        ),
+      ],
+    });
+  }
   if (preset === "parallel" || preset === "branch") {
     const inspect = make(
       "agent",
@@ -152,7 +296,7 @@ export function newWorkflow(
     return layoutGraph({
       id: "",
       revision: 0,
-      name: preset === "parallel" ? "并行审查与汇总" : "按检查结果分支",
+      name: preset === "parallel" ? "并行审查" : "按检查结果分支",
       goal: "",
       defaultAgentId: agent,
       maxParallel: 2,
@@ -213,6 +357,35 @@ export function newWorkflow(
   });
 }
 export function validateWorkflow(value: WorkflowDefinition) {
+  if (value.collaboration?.enabled) {
+    const preferences = value.collaboration.preferences;
+    if (!preferences.length || preferences.length > 12)
+      return "请选择 1–12 个协作 Agent";
+    if (new Set(preferences.map((p) => p.agentId)).size !== preferences.length)
+      return "协作 Agent 不能重复";
+    for (const step of value.steps.filter(
+      (s) => s.kind === "agent" || s.reviewMode === "agent",
+    )) {
+      if (step.agentId && !preferences.some((p) => p.agentId === step.agentId))
+        return "节点指定的 Agent 需要加入协作 Agent 列表";
+      if (
+        step.reviewMode === "agent" &&
+        !preferences.some(
+          (p) => p.agentId === (step.agentId || value.defaultAgentId),
+        )
+      )
+        return "验收 Agent 需要加入协作 Agent 列表";
+      if (
+        step.kind === "agent" &&
+        !step.agentId &&
+        (step.model ||
+          step.providerId ||
+          step.modelOptions ||
+          step.permissionMode)
+      )
+        return "单独配置执行参数的节点，请先指定 Agent";
+    }
+  }
   if (!value.name.trim() || !value.goal.trim()) return "请填写工作流名称和目标";
   if (value.steps.length < 1 || value.steps.length > 24)
     return "工作流需要 1–24 个步骤";
@@ -227,11 +400,21 @@ export function validateWorkflow(value: WorkflowDefinition) {
       return `请补全第 ${index + 1} 步的名称和内容`;
     ids.add(step.id);
     if (!(step.kind in stepNames)) return "未知步骤类型";
-    if (step.kind !== "review" && step.maxRepairs !== 0)
-      return "返工次数只用于 LLM 检查节点";
     if (
-      step.kind === "agent" &&
-      (!(step.agentId || value.defaultAgentId) ||
+      step.kind !== "review" &&
+      (step.maxRepairs !== 0 ||
+        step.unlimitedRepairs ||
+        step.reviewMode ||
+        step.repairTargetId)
+    )
+      return "返工次数只用于验收节点";
+    if (
+      (step.kind === "agent" || step.reviewMode === "agent") &&
+      (!(
+        step.agentId ||
+        value.defaultAgentId ||
+        value.collaboration?.enabled
+      ) ||
         !["read-only", "workspace-write"].includes(step.permission))
     )
       return `请检查第 ${index + 1} 步的 Agent 和权限`;
@@ -245,9 +428,15 @@ export function validateWorkflow(value: WorkflowDefinition) {
     if (
       !Number.isInteger(step.maxRepairs) ||
       step.maxRepairs < 0 ||
-      step.maxRepairs > 2
+      step.maxRepairs > 100
     )
-      return "自动返工最多 2 次";
+      return "自动返工可设为 0–100 次或无限次";
+    if (
+      step.kind === "review" &&
+      step.reviewMode === "agent" &&
+      step.permission !== "read-only"
+    )
+      return "验收 Agent 必须使用只读权限";
     if (
       value.edges == null &&
       step.kind === "review" &&
@@ -332,6 +521,14 @@ export function asGraph(value: WorkflowDefinition): WorkflowDefinition {
 }
 export function repairSource(value: WorkflowDefinition, id: string) {
   const edges = value.edges ?? asGraph(value).edges!;
+  const target = value.steps.find((s) => s.id === id)?.repairTargetId;
+  if (target)
+    return value.steps.find(
+      (s) =>
+        s.id === target &&
+        s.kind === "agent" &&
+        downstreamSteps(value, target).has(id),
+    );
   const incoming = edges.filter((e) => e.target === id);
   if (incoming.length !== 1) return undefined;
   const source = value.steps.find((s) => s.id === incoming[0].source);
@@ -391,9 +588,12 @@ export function validateGraph(value: WorkflowDefinition): string {
     if (
       step.kind === "review" &&
       (!edges.some((e) => e.target === step.id) ||
-        (step.maxRepairs > 0 && !repairSource(value, step.id)))
+        ((step.maxRepairs > 0 ||
+          step.unlimitedRepairs ||
+          step.repairTargetId) &&
+          !repairSource(value, step.id)))
     )
-      return "LLM 检查需要前序结果，自动返工须紧跟 Agent，且该 Agent 不能连接其他节点";
+      return "验收需要前序结果，请选择有效的前序 Agent 作为返工目标";
   }
   return "";
 }

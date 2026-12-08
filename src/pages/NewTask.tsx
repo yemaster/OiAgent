@@ -1,4 +1,5 @@
 import { SupervisionPicker } from "@/components/workspace/SupervisionPicker";
+import { workflowDraft, type WorkflowDefinition } from "@/lib/workflows";
 import { supervisionDefault } from "@/lib/supervision";
 import { useAttachments } from "@/hooks/useAttachments";
 import {
@@ -48,6 +49,7 @@ import {
   Check,
   Workflow,
   MessageCircleDashed,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -88,6 +90,7 @@ export function NewTaskPage({
   supervisor = false,
   draft,
   onDraftChange,
+  onWorkflowCreate,
 }: {
   snapshot: Snapshot;
   project: string;
@@ -97,6 +100,7 @@ export function NewTaskPage({
   onAgents: (draft: TaskDraft) => void;
   draft?: TaskDraft;
   onDraftChange?: (draft: TaskDraft) => void;
+  onWorkflowCreate?: (definition: WorkflowDefinition, project: string) => void;
   supervisor?: boolean;
 }) {
   const [deviceId, setDeviceId] = useState(
@@ -301,6 +305,15 @@ export function NewTaskPage({
     (supervisor && (llmReady !== true || !supervisorAvailable)) ||
     (mode === "agent" && !supervisor && !selected?.available) ||
     (mode === "command" && !command.trim());
+  const canCollaborate =
+    !!onWorkflowCreate && !supervisor && !isRemote && mode === "agent";
+  const collaborationDisabled = ephemeral
+    ? "临时对话暂不支持协作工作流"
+    : attachmentItems.length
+      ? "协作工作流暂不支持附件，请先移除附件"
+      : attachmentsLoading
+        ? "正在处理附件"
+        : "";
   function rememberChoice(nextAgent: Agent, nextPermission: string) {
     try {
       rememberLaunchChoice(deviceId, nextAgent, nextPermission);
@@ -500,6 +513,29 @@ export function NewTaskPage({
           <p className="text-xs text-muted-foreground">
             请在桌面 App 中启动任务
           </p>
+        )}
+        {canCollaborate && (
+          <div className="flex justify-end">
+            <span title={collaborationDisabled || undefined}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+                disabled={busy || !!collaborationDisabled}
+                aria-description={collaborationDisabled || undefined}
+                onClick={() => {
+                  onDraftChange?.(currentDraft());
+                  onWorkflowCreate?.(
+                    workflowDraft(snapshot.agents, prompt, agent, title),
+                    temporary ? temporaryPath : dir,
+                  );
+                }}
+              >
+                <Users className="size-3.5" />
+                Agent 协作
+              </Button>
+            </span>
+          </div>
         )}
         <div
           data-composer-container

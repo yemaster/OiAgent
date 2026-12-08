@@ -27,6 +27,25 @@ fn index(def: &Definition, id: &str) -> usize {
         .expect("validated graph endpoint")
 }
 pub(super) fn repair_source(def: &Definition, i: usize) -> Option<usize> {
+    if let Some(target) = &def.steps[i].repair_target_id {
+        let source = def
+            .steps
+            .iter()
+            .position(|s| &s.id == target && s.kind == "agent")?;
+        let mut reachable = HashSet::from([target.as_str()]);
+        loop {
+            let before = reachable.len();
+            for edge in def.edges.as_deref().unwrap_or_default() {
+                if reachable.contains(edge.source.as_str()) {
+                    reachable.insert(edge.target.as_str());
+                }
+            }
+            if before == reachable.len() {
+                break;
+            }
+        }
+        return (source != i && reachable.contains(def.steps[i].id.as_str())).then_some(source);
+    }
     let edges = incoming(def, i);
     if edges.len() != 1 {
         return None;
@@ -107,11 +126,10 @@ pub(super) fn validate(def: &Definition) -> Result<(), String> {
         }
         if step.kind == "review"
             && (incoming(def, i).is_empty()
-                || (step.max_repairs > 0 && repair_source(def, i).is_none()))
+                || ((step.auto_repair() || step.repair_target_id.is_some())
+                    && repair_source(def, i).is_none()))
         {
-            return Err(
-                "LLM 检查需要前序结果，自动返工须紧跟 Agent，且该 Agent 不能连接其他节点".into(),
-            );
+            return Err("验收需要前序结果，请选择有效的前序 Agent 作为返工目标".into());
         }
     }
     Ok(())
@@ -192,6 +210,7 @@ pub(super) fn focus(run: &mut Run) {
 }
 fn failure(run: &mut Run, i: usize, error: String) {
     run.steps[i].status = "failed".into();
+    run.steps[i].review_passed = None;
     run.steps[i].output = error;
     run.steps[i].finished_at = Some(now());
 }
@@ -203,17 +222,54 @@ fn finish(run: &mut Run, i: usize, result: String, passed: bool) {
         run.steps[i].status = "completed".into();
     } else if passed {
         run.steps[i].status = "completed".into();
-    } else if let Some(source) = repair_source(&run.definition, i).filter(|source| {
-        run.steps[i].repairs < run.definition.steps[i].max_repairs
-            && run.steps[*source].attempts < 10
-            && run.steps[i].attempts < 10
-    }) {
-        run.steps[i].repairs += 1;
-        run.steps[i].status = "pending".into();
-        run.steps[source].status = "pending".into();
     } else {
         run.steps[i].status = "failed".into();
     }
+    if run.definition.steps[i].kind == "review" {
+        run.steps[i].review_passed = Some(passed);
+    }
+}
+
+pub(super) fn agent_verdict(output: &str) -> Result<(String, bool), String> {
+    let payload = output
+        .trim()
+        .lines()
+        .last()
+        .and_then(|line| line.trim().strip_prefix("OIAGENT_REVIEW_RESULT="))
+        .ok_or("验收 Agent 未返回有效结论，请重试验收；不会自动判定通过。")?;
+    let value = serde_json::from_str(payload).map_err(|_| "验收结论 JSON 无效，请重试验收")?;
+    let decision = crate::llm_prompts::review_decision(value)?;
+    Ok((
+        crate::history::short(&decision.summary, 12000),
+        decision.passed,
+    ))
+}
+
+// Wait for affected in-flight branches before invalidating their checkpoints.
+pub(super) fn automatic_repairs(run: &mut Run) -> HashSet<usize> {
+    let mut blocked = HashSet::new();
+    for i in 0..run.steps.len() {
+        let step = &run.definition.steps[i];
+        if run.steps[i].status != "failed"
+            || run.steps[i].review_passed != Some(false)
+            || !(step.unlimited_repairs || run.steps[i].repairs < step.max_repairs)
+        {
+            continue;
+        }
+        let Some(source) = repair_source(&run.definition, i) else {
+            continue;
+        };
+        if run.steps[source].task_ids.is_empty() || !ancestors(run, i).contains(&source) {
+            continue;
+        }
+        let affected = rework::affected(run, source);
+        if affected.iter().any(|&j| run.steps[j].status == "running") {
+            blocked.extend(affected);
+        } else {
+            rework::reset(run, i, source);
+        }
+    }
+    blocked
 }
 
 fn decision<R: tauri::Runtime>(
@@ -260,6 +316,7 @@ fn decision<R: tauri::Runtime>(
 pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut started: HashMap<usize, Instant> = HashMap::new();
+    let mut coordinator = super::collaboration::Coordinator::default();
     let (sender, results) = std::sync::mpsc::channel::<(usize, Result<(String, bool), String>)>();
     loop {
         {
@@ -283,8 +340,7 @@ pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Res
             }
             // Collect all finished CLI attempts before deciding which nodes can run next.
             for i in 0..current.steps.len() {
-                if current.steps[i].status != "running"
-                    || current.definition.steps[i].kind != "agent"
+                if current.steps[i].status != "running" || !current.definition.steps[i].uses_agent()
                 {
                     continue;
                 }
@@ -315,27 +371,42 @@ pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Res
                 {
                     let output = engine::output(&state.dir, &child_id);
                     if child.status == "completed" {
-                        finish(
-                            &mut current,
-                            i,
-                            if output.is_empty() {
-                                "Agent 已完成，请打开执行记录查看输出。".into()
-                            } else {
-                                output
-                            },
-                            true,
-                        );
+                        if current.definition.steps[i].agent_review() {
+                            match agent_verdict(&output) {
+                                Ok((text, passed)) => finish(&mut current, i, text, passed),
+                                Err(error) => failure(&mut current, i, error),
+                            }
+                        } else {
+                            finish(
+                                &mut current,
+                                i,
+                                if output.is_empty() {
+                                    "Agent 已完成，请打开执行记录查看输出。".into()
+                                } else {
+                                    output
+                                },
+                                true,
+                            );
+                        }
                     } else {
                         failure(&mut current, i, format!("{}\n{}", child.preview, output));
                     }
                     changed = true;
                 }
             }
+            let repairs_before: Vec<_> = current.steps.iter().map(|s| s.repairs).collect();
+            let repair_blocked = automatic_repairs(&mut current);
+            changed |= current
+                .steps
+                .iter()
+                .zip(&repairs_before)
+                .any(|(s, before)| s.repairs != *before);
             // Cascading skipped paths reach a fixed point before joins are considered.
             loop {
                 let skipped: Vec<_> = (0..current.steps.len())
                     .filter(|&i| {
                         current.steps[i].status == "pending"
+                            && !repair_blocked.contains(&i)
                             && readiness(&current, i) == Readiness::Skip
                     })
                     .collect();
@@ -366,29 +437,30 @@ pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Res
                 engine::save_run(app, current)?;
                 current = get(&state, id)?;
             }
+            let planning = coordinator.tick(app, &mut current)?;
             let active = current
                 .steps
                 .iter()
                 .filter(|s| s.status == "running")
                 .count();
-            if current.pause_requested
-                && active == 0
-                && !current
-                    .steps
-                    .iter()
-                    .all(|s| matches!(s.status.as_str(), "completed" | "skipped"))
-            {
+            if current.pause_requested && active == 0 {
                 current.status = "waiting".into();
                 current.pause_requested = false;
-                current.error = "已暂停派发，可继续执行。".into();
+                current.error = if current.collaboration.error.is_empty() {
+                    "已暂停派发，可继续执行。".into()
+                } else {
+                    current.collaboration.error.clone()
+                };
                 focus(&mut current);
                 engine::save_run(app, current)?;
                 return Ok(());
             }
-            if current
-                .steps
-                .iter()
-                .all(|s| matches!(s.status.as_str(), "completed" | "skipped"))
+            if !planning
+                && current.collaboration.error.is_empty()
+                && current
+                    .steps
+                    .iter()
+                    .all(|s| matches!(s.status.as_str(), "completed" | "skipped"))
             {
                 current.status = "completed".into();
                 current.error.clear();
@@ -398,8 +470,10 @@ pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Res
             }
             let ready: Vec<_> = (0..current.steps.len())
                 .filter(|&i| {
-                    !current.pause_requested
+                    !planning
+                        && !current.pause_requested
                         && current.steps[i].status == "pending"
+                        && !repair_blocked.contains(&i)
                         && readiness(&current, i) == Readiness::Ready
                 })
                 .collect();
@@ -419,24 +493,19 @@ pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Res
                     continue;
                 }
                 // All nodes share a checkout. Never overlap a writer with another CLI.
-                if step.kind == "agent"
+                if step.uses_agent()
                     && (active.iter().any(|&j| {
-                        current.definition.steps[j].kind == "agent"
+                        current.definition.steps[j].uses_agent()
                             && current.definition.steps[j].permission == "workspace-write"
                     }) || (step.permission == "workspace-write"
                         && active
                             .iter()
-                            .any(|&j| current.definition.steps[j].kind == "agent")))
+                            .any(|&j| current.definition.steps[j].uses_agent())))
                 {
                     continue;
                 }
-                if current.steps[i].attempts >= 10 {
-                    failure(&mut current, i, "节点已达到 10 次执行上限。".into());
-                    engine::save_run(app, current)?;
-                    current = get(&state, id)?;
-                    continue;
-                }
-                current.steps[i].attempts += 1;
+                current.steps[i].attempts = current.steps[i].attempts.saturating_add(1);
+                current.steps[i].review_passed = None;
                 current.steps[i].status = "running".into();
                 current.steps[i].branch = None;
                 current.steps[i].started_at = Some(now());
@@ -444,7 +513,7 @@ pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Res
                 focus(&mut current);
                 engine::save_run(app, current)?;
                 current = get(&state, id)?;
-                if step.kind != "agent" {
+                if !step.uses_agent() {
                     let app = app.clone();
                     let snapshot = current.clone();
                     let sender = sender.clone();
@@ -487,7 +556,9 @@ pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Res
                 match created {
                     Ok(child) => {
                         current.steps[i].resume_task_id = None;
-                        current.steps[i].task_ids.push(child.id.clone());
+                        if current.steps[i].task_ids.last() != Some(&child.id) {
+                            current.steps[i].task_ids.push(child.id.clone());
+                        }
                         engine::save_run(app, current)?;
                         current = get(&state, id)?;
                         if let Err(error) = runtime::start(app.clone(), child.id.clone()) {
@@ -512,7 +583,7 @@ pub(super) fn run<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Res
                     }
                 }
             }
-            if !current.steps.iter().any(|s| s.status == "running") {
+            if !planning && !current.steps.iter().any(|s| s.status == "running") {
                 current.status = "waiting".into();
                 focus(&mut current);
                 current.error = if current.steps.iter().any(|s| s.status == "failed") {
@@ -647,16 +718,11 @@ pub(super) fn control<R: tauri::Runtime>(
         }
         "continue"
             if current.steps.get(i).is_some_and(|s| s.status == "failed")
-                && current.definition.steps[i].kind == "agent" =>
+                && current.definition.steps[i].uses_agent() =>
         {
             continuation::prepare(&state, &mut current, i)?;
         }
-        "retry"
-            if current
-                .steps
-                .get(i)
-                .is_some_and(|s| s.status == "failed" && s.attempts < 10) =>
-        {
+        "retry" if current.steps.get(i).is_some_and(|s| s.status == "failed") => {
             let completed = if current.definition.steps[i].kind == "agent" {
                 let db = state.db.lock().unwrap();
                 current.steps[i]
@@ -675,24 +741,24 @@ pub(super) fn control<R: tauri::Runtime>(
                 finish(&mut current, i, engine::output(&state.dir, &child.id), true);
             } else {
                 current.steps[i].status = "pending".into();
-                current.steps[i].resume_task_id = None;
+                current.steps[i].resume_task_id = current.steps[i].task_ids.last().cloned();
+                current.steps[i].review_passed = None;
             }
         }
         "repair"
-            if current
-                .steps
-                .get(i)
-                .is_some_and(|s| s.status == "failed" && s.attempts < 10)
+            if current.steps.get(i).is_some_and(|s| s.status == "failed")
                 && current.definition.steps[i].kind == "review" =>
         {
             let source =
                 repair_source(&current.definition, i).ok_or("此检查节点没有可独立返工的 Agent")?;
-            if current.steps[source].attempts >= 10 {
-                return Err("返工次数已达上限".into());
+            let affected = rework::affected(&current, source);
+            if affected
+                .iter()
+                .any(|&j| current.steps[j].status == "running")
+            {
+                return Err("请等待受返工影响的节点结束".into());
             }
-            current.steps[i].status = "pending".into();
-            current.steps[i].repairs += 1;
-            current.steps[source].status = "pending".into();
+            rework::reset(&mut current, i, source);
         }
         "resume"
             if current.steps.iter().enumerate().any(|(i, s)| {
@@ -705,6 +771,7 @@ pub(super) fn control<R: tauri::Runtime>(
     }
     if resume {
         current.status = "running".into();
+        current.collaboration.error.clear();
         if !worker {
             current.pause_requested = false;
         }
@@ -712,6 +779,10 @@ pub(super) fn control<R: tauri::Runtime>(
         if !feedback.trim().is_empty() {
             current.feedback = feedback.into();
         }
+    }
+    if resume || matches!(action, "cancel" | "pause") {
+        current.collaboration.generation += 1;
+        current.collaboration.planning = false;
     }
     focus(&mut current);
     engine::save_run(app, current)?;
@@ -737,22 +808,33 @@ pub(super) fn control<R: tauri::Runtime>(
     get(&state, id)
 }
 pub(super) fn recover(run: &mut Run, tasks: &[Task], dir: &std::path::Path) {
-    for step in &mut run.steps {
-        if step.status != "running" {
+    for i in 0..run.steps.len() {
+        if run.steps[i].status != "running" {
             continue;
         }
-        if let Some(child) = step
+        if run.steps[i].resume_task_id.is_some() {
+            run.steps[i].status = "failed".into();
+            continue;
+        }
+        if let Some(child) = run.steps[i]
             .task_ids
             .last()
             .and_then(|id| tasks.iter().find(|t| &t.id == id))
             .filter(|t| t.status == "completed")
         {
-            step.status = "completed".into();
-            step.output = engine::output(dir, &child.id);
-            step.finished_at = Some(child.updated_at.clone());
+            let output = engine::output(dir, &child.id);
+            if run.definition.steps[i].agent_review() {
+                match agent_verdict(&output) {
+                    Ok((text, passed)) => finish(run, i, text, passed),
+                    Err(error) => failure(run, i, error),
+                }
+            } else {
+                finish(run, i, output, true);
+            }
         } else {
-            step.status = "failed".into();
+            run.steps[i].status = "failed".into();
         }
     }
+    automatic_repairs(run);
     focus(run);
 }

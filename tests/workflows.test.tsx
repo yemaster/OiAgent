@@ -30,7 +30,7 @@ it("saves reusable workflows with revision checks and rejects invalid repair tar
   value.steps[1] = { ...value.steps[1], kind: "review", maxRepairs: 1 };
   expect(validateWorkflow(value)).toBe("");
   value.steps[0].kind = "approval";
-  expect(validateWorkflow(value)).toContain("自动返工须紧跟 Agent");
+  expect(validateWorkflow(value)).toContain("返工目标");
 });
 it("uses a separate editor, keeps drafts through settings and preserves independent editor history", async () => {
   const user = userEvent.setup();
@@ -38,7 +38,7 @@ it("uses a separate editor, keeps drafts through settings and preserves independ
   await screen.findByRole("heading", { name: "当前任务" });
   const rail = within(screen.getByRole("navigation", { name: "工具栏" }));
   await user.click(rail.getByRole("button", { name: "自动化" }));
-  await user.click(await screen.findByRole("button", { name: "从示例创建" }));
+  await user.click(await screen.findByRole("button", { name: "从模板创建" }));
   await user.click(
     screen.getByRole("menuitem", { name: "分析 → 确认 → 实现 → 检查" }),
   );

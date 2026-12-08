@@ -596,6 +596,7 @@ pub(crate) fn supervision_evidence(state: &AppState, task: &Task) -> serde_json:
     };
     let list = conversation_artifacts_with_writes(
         &TaskDetail {
+            history: None,
             truncated: false,
             task: task.clone(),
             messages: summary.messages,
@@ -732,6 +733,7 @@ async fn task_files(app: tauri::AppHandle, id: String) -> Result<ArtifactList, S
                 .map_err(|e| e.to_string())?;
             Ok(Some(conversation_artifacts_with_writes(
                 &TaskDetail {
+            history: None,
                     truncated: false,
                     revision: String::new(),
                     task,
@@ -801,6 +803,7 @@ mod tests {
             reasoning: None,
         };
         let mut detail = TaskDetail {
+            history: None,
             truncated: false,
             revision: String::new(),
             task,

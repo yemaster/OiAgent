@@ -1,4 +1,6 @@
 import { SupervisionPicker } from "@/components/workspace/SupervisionPicker";
+import { WorkflowAgentSettings } from "@/components/workflows/WorkflowAgentSettings";
+import { CollaborationSettings } from "@/components/workflows/CollaborationSettings";
 import { supervisionDefault } from "@/lib/supervision";
 import { useMemo, useRef, useState } from "react";
 import {
@@ -41,6 +43,9 @@ import {
   layoutGraph,
   stepNames,
   validateWorkflow,
+  applyWorkflowTemplate,
+  workflowTemplates,
+  type WorkflowTemplate,
   type WorkflowDefinition,
   type WorkflowStep,
   type WorkflowEditor,
@@ -76,10 +81,20 @@ export function WorkflowEditorPage({
   const [busy, setBusy] = useState("");
   const lock = useRef(false);
   const [error, setError] = useState("");
+  const [pendingTemplate, setPendingTemplate] = useState<WorkflowTemplate>();
   const selected =
     definition.steps.find((s) => s.id === selectedId) || definition.steps[0];
   function update(patch: Partial<WorkflowDefinition>) {
     onChange(editor.sessionId, { definition: { ...definition, ...patch } });
+  }
+  function selectTemplate(template: WorkflowTemplate) {
+    const next = applyWorkflowTemplate(definition, agents, template);
+    onChange(editor.sessionId, { definition: next });
+    setSelectedId(next.steps[0]?.id);
+    setPanel("workflow");
+    setInspectorOpen(true);
+    setPendingTemplate(undefined);
+    setError("");
   }
   function selectNode(id: string) {
     if (id !== selected?.id) setNodeSection("content");
@@ -157,6 +172,8 @@ export function WorkflowEditorPage({
             revision: definition.revision,
             maxParallel: definition.maxParallel ?? 2,
             supervision: definition.supervision,
+            collaboration: definition.collaboration,
+            defaultConfig: definition.defaultConfig,
           },
         });
         selectNode(generated.steps[0]?.id);
@@ -229,6 +246,32 @@ export function WorkflowEditorPage({
           {busy === "start" ? "正在启动…" : "启动"}
         </Button>
       </header>
+      {pendingTemplate && (
+        <div
+          role="alert"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 text-sm"
+        >
+          <span className="mr-auto">
+            使用「
+            {workflowTemplates.find((t) => t.id === pendingTemplate)?.name}
+            」替换当前节点？
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setPendingTemplate(undefined)}
+          >
+            取消
+          </Button>
+          <Button
+            size="sm"
+            disabled={busy !== ""}
+            onClick={() => selectTemplate(pendingTemplate)}
+          >
+            替换节点
+          </Button>
+        </div>
+      )}
       {error && (
         <p
           role="alert"
@@ -243,6 +286,32 @@ export function WorkflowEditorPage({
           aria-label="图编排"
         >
           <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="ghost" disabled={!!busy}>
+                  工作流模板 <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {workflowTemplates.map(({ id, name }) => (
+                  <DropdownMenuItem
+                    key={id}
+                    onSelect={() => {
+                      if (
+                        definition.steps.length > 1 ||
+                        definition.steps.some(
+                          (s) => s.prompt.trim() || s.kind !== "agent",
+                        )
+                      )
+                        setPendingTemplate(id);
+                      else selectTemplate(id);
+                    }}
+                  >
+                    {name}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -328,113 +397,207 @@ export function WorkflowEditorPage({
               >
                 <fieldset
                   disabled={!!busy}
-                  className="min-w-0 space-y-5 disabled:opacity-70"
+                  className="min-w-0 space-y-6 disabled:opacity-70"
                 >
-                  <div className="space-y-2">
-                    <Label htmlFor="workflow-goal">任务目标</Label>
-                    <Textarea
-                      id="workflow-goal"
-                      ref={goalInput}
-                      className="h-32 min-h-24 max-h-64 resize-y field-sizing-fixed"
-                      value={definition.goal}
-                      onChange={(e) => update({ goal: e.target.value })}
-                      placeholder="说明要完成的工作、约束和验收要求"
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={!!busy || !desktop}
-                            onClick={() => void action("generate")}
-                          >
-                            {busy === "generate" ? (
-                              <LoaderCircle className="animate-spin" />
-                            ) : (
-                              <WandSparkles />
-                            )}
-                            生成计划
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          根据任务目标生成并替换当前节点，生成后可继续编辑。
-                        </TooltipContent>
-                      </Tooltip>
-                      <Button size="sm" variant="ghost" onClick={onSettings}>
-                        AI 服务设置
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="workflow-project">项目目录（可选）</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="workflow-project"
-                        value={editor.project}
-                        onChange={(e) =>
-                          onChange(editor.sessionId, {
-                            project: e.target.value,
-                          })
-                        }
-                        placeholder="留空使用临时项目"
+                  <section className="space-y-4" aria-label="任务设置">
+                    <h3 className="text-sm font-medium">任务</h3>
+                    <div className="space-y-2">
+                      <Label htmlFor="workflow-goal">任务目标</Label>
+                      <Textarea
+                        id="workflow-goal"
+                        ref={goalInput}
+                        className="h-32 min-h-24 max-h-64 resize-y field-sizing-fixed"
+                        value={definition.goal}
+                        onChange={(e) => update({ goal: e.target.value })}
+                        placeholder="说明要完成的工作、约束和验收要求"
                       />
-                      <IconButton
-                        label="选择工作流项目"
-                        onClick={() =>
-                          void pickDirectory()
-                            .then((project) => {
-                              if (project)
-                                onChange(editor.sessionId, { project });
-                            })
-                            .catch((e) => toast.error(String(e)))
-                        }
-                      >
-                        <FolderOpen />
-                      </IconButton>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={!!busy || !desktop}
+                              onClick={() => void action("generate")}
+                            >
+                              {busy === "generate" ? (
+                                <LoaderCircle className="animate-spin" />
+                              ) : (
+                                <WandSparkles />
+                              )}
+                              生成计划
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            根据任务目标生成并替换当前节点，生成后可继续编辑。
+                          </TooltipContent>
+                        </Tooltip>
+                        <Button size="sm" variant="ghost" onClick={onSettings}>
+                          AI 服务设置
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>默认 Agent</Label>
-                    <Choice
-                      className="w-full min-w-0"
-                      label="工作流默认 Agent"
-                      value={definition.defaultAgentId || "unset"}
-                      onChange={(defaultAgentId) =>
-                        update({
-                          defaultAgentId:
-                            defaultAgentId === "unset" ? "" : defaultAgentId,
-                          steps: definition.steps.map((s) =>
-                            !s.agentId
-                              ? { ...s, model: "", providerId: null }
-                              : s,
-                          ),
-                        })
-                      }
-                      options={[
-                        { value: "unset", label: "选择 Agent" },
-                        ...agents.map((a) => ({ value: a.id, label: a.name })),
-                        ...(definition.defaultAgentId &&
-                        !agents.some((a) => a.id === definition.defaultAgentId)
-                          ? [
-                              {
-                                value: definition.defaultAgentId,
-                                label: `${definition.defaultAgentId}（不可用）`,
-                              },
-                            ]
-                          : []),
+                    <div className="space-y-2">
+                      <Label htmlFor="workflow-project">项目目录（可选）</Label>
+                      <div className="flex gap-2">
+                        <Input
+                          id="workflow-project"
+                          value={editor.project}
+                          onChange={(e) =>
+                            onChange(editor.sessionId, {
+                              project: e.target.value,
+                            })
+                          }
+                          placeholder="留空使用临时项目"
+                        />
+                        <IconButton
+                          label="选择工作流项目"
+                          onClick={() =>
+                            void pickDirectory()
+                              .then((project) => {
+                                if (project)
+                                  onChange(editor.sessionId, { project });
+                              })
+                              .catch((e) => toast.error(String(e)))
+                          }
+                        >
+                          <FolderOpen />
+                        </IconButton>
+                      </div>
+                    </div>
+                  </section>
+                  <section
+                    className="space-y-4 border-t pt-4"
+                    aria-label="Agent 配置"
+                  >
+                    <h3 className="text-sm font-medium">Agent 配置</h3>
+                    <CollaborationSettings
+                      value={definition.collaboration}
+                      agents={snapshot.agents}
+                      profiles={snapshot.providers || []}
+                      project={editor.project}
+                      initialAgentIds={[
+                        ...definition.steps.map((s) => s.agentId),
+                        definition.defaultAgentId || "",
                       ]}
+                      onChange={(collaboration) => {
+                        const enabling =
+                          collaboration.enabled &&
+                          !definition.collaboration?.enabled;
+                        update({
+                          collaboration: enabling
+                            ? {
+                                ...collaboration,
+                                preferences: collaboration.preferences.map(
+                                  (p) =>
+                                    p.agentId === definition.defaultAgentId
+                                      ? { ...definition.defaultConfig, ...p }
+                                      : p,
+                                ),
+                              }
+                            : collaboration,
+                          steps: enabling
+                            ? definition.steps.map((s) =>
+                                !s.agentId &&
+                                (s.model ||
+                                  s.providerId ||
+                                  s.modelOptions ||
+                                  s.permissionMode)
+                                  ? {
+                                      ...s,
+                                      agentId: definition.defaultAgentId || "",
+                                    }
+                                  : s,
+                              )
+                            : definition.steps,
+                        });
+                      }}
                     />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <Label>任务监管</Label>
-                    <SupervisionPicker value={definition.supervision ?? supervisionDefault} onChange={(supervision) => update({ supervision })} onSettings={onSettings} />
-                  </div>
+                    {!definition.collaboration?.enabled && (
+                      <div className="space-y-4">
+                        <div className="space-y-2">
+                          <Label>默认 Agent</Label>
+                          <Choice
+                            className="w-full min-w-0"
+                            label="工作流默认 Agent"
+                            value={definition.defaultAgentId || "unset"}
+                            onChange={(defaultAgentId) =>
+                              update({
+                                defaultAgentId:
+                                  defaultAgentId === "unset"
+                                    ? ""
+                                    : defaultAgentId,
+                                defaultConfig: {},
+                                steps: definition.steps.map((s) =>
+                                  !s.agentId
+                                    ? {
+                                        ...s,
+                                        model: "",
+                                        providerId: null,
+                                        modelOptions: null,
+                                        permissionMode: null,
+                                      }
+                                    : s,
+                                ),
+                              })
+                            }
+                            options={[
+                              { value: "unset", label: "选择 Agent" },
+                              ...agents.map((a) => ({
+                                value: a.id,
+                                label: a.name,
+                              })),
+                              ...(definition.defaultAgentId &&
+                              !agents.some(
+                                (a) => a.id === definition.defaultAgentId,
+                              )
+                                ? [
+                                    {
+                                      value: definition.defaultAgentId,
+                                      label: `${definition.defaultAgentId}（不可用）`,
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
+                        </div>
+                        {agents.find(
+                          (a) => a.id === definition.defaultAgentId,
+                        ) && (
+                          <WorkflowAgentSettings
+                            key={definition.defaultAgentId}
+                            agent={agents.find(
+                              (a) => a.id === definition.defaultAgentId,
+                            )!}
+                            project={editor.project}
+                            profiles={snapshot.providers || []}
+                            value={definition.defaultConfig || {}}
+                            disabled={!!busy}
+                            onChange={(patch) =>
+                              update({
+                                defaultConfig: {
+                                  ...definition.defaultConfig,
+                                  ...patch,
+                                },
+                              })
+                            }
+                          />
+                        )}
+                      </div>
+                    )}
+                  </section>
                   <details className="space-y-4 border-t pt-4 text-sm">
-                    <summary className="cursor-pointer text-muted-foreground">
-                      运行选项
+                    <summary className="cursor-pointer font-medium">
+                      运行设置
                     </summary>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label>任务监管</Label>
+                      <SupervisionPicker
+                        value={definition.supervision ?? supervisionDefault}
+                        onChange={(supervision) => update({ supervision })}
+                        onSettings={onSettings}
+                      />
+                    </div>
                     <div className="space-y-2">
                       <Label>最多同时执行</Label>
                       <Choice
@@ -467,6 +630,7 @@ export function WorkflowEditorPage({
                     selected={selected}
                     agents={agents}
                     profiles={snapshot.providers || []}
+                    project={editor.project}
                     disabled={!!busy}
                     section={nodeSection}
                     onSectionChange={setNodeSection}

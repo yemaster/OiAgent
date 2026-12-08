@@ -41,7 +41,11 @@ import {
   IconButton,
 } from "@/components/workspace/shared";
 import { call } from "@/lib/api";
-import { newWorkflow, type WorkflowDefinition } from "@/lib/workflows";
+import {
+  newWorkflow,
+  workflowTemplates,
+  type WorkflowDefinition,
+} from "@/lib/workflows";
 import {
   projectName,
   relativeTime,
@@ -382,30 +386,20 @@ export function WorkflowsPage({
                     size="sm"
                     className="w-full justify-between"
                   >
-                    从示例创建
+                    从模板创建
                     <ChevronDown />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {(["implement", "audit", "parallel", "branch"] as const).map(
-                    (preset) => (
-                      <DropdownMenuItem
-                        key={preset}
-                        onSelect={() =>
-                          onEdit(newWorkflow(snapshot.agents, preset))
-                        }
-                      >
-                        {preset === "implement"
-                          ? "分析 → 确认 → 实现 → 检查"
-                          : preset === "audit"
-                            ? "审查 → 确认 → 修复 → 检查"
-                            : preset === "parallel"
-                              ? "并行审查 → 汇总"
-                              : "检查 → 条件分支 → 汇总"}
-                        <ArrowUpRight className="ml-auto" />
-                      </DropdownMenuItem>
-                    ),
-                  )}
+                  {workflowTemplates.map(({ id, name }) => (
+                    <DropdownMenuItem
+                      key={id}
+                      onSelect={() => onEdit(newWorkflow(snapshot.agents, id))}
+                    >
+                      {name}
+                      <ArrowUpRight className="ml-auto" />
+                    </DropdownMenuItem>
+                  ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}

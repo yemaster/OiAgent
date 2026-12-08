@@ -14,6 +14,85 @@ import { demoSnapshot } from "@/lib/demo";
 import { call } from "@/lib/api";
 vi.mock("@/lib/api", () => ({ call: vi.fn() }));
 
+it("switches directly between step conversations and mounts only the selected conversation", async () => {
+  const definition = newWorkflow(demoSnapshot.agents, "parallel");
+  const children = definition.steps.map((step, i) => ({
+    ...demoSnapshot.tasks[0],
+    id: `child-${i}`,
+    title: step.title,
+    parentId: "switch-run",
+  }));
+  const run: WorkflowRun = {
+    id: "switch-run",
+    definition,
+    project: "/fixture",
+    status: "running",
+    cursor: 0,
+    steps: definition.steps.map((_, i) => ({
+      status: i === 0 ? "completed" : "running",
+      taskIds: [children[i].id],
+      output: `result-${i}`,
+      attempts: 1,
+      repairs: 0,
+      startedAt: null,
+      finishedAt: null,
+    })),
+    pauseRequested: false,
+    error: "",
+    feedback: "",
+    revision: 1,
+    createdAt: "",
+    updatedAt: "",
+    llmUsage: { input: 0, output: 0, cached: 0, known: false },
+  };
+  vi.mocked(call).mockImplementation(async (cmd) =>
+    cmd === "workflow_run" ? run : undefined,
+  );
+  const opened = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <WorkflowRunPanel
+      task={{ ...demoSnapshot.tasks[0], id: run.id, source: "workflow" }}
+      tasks={children}
+      active
+      onOpen={opened}
+      onChanged={vi.fn()}
+      renderConversation={(child) => (
+        <div aria-label={`conversation-${child.id}`}>live {child.title}</div>
+      )}
+    />,
+  );
+  await screen.findByLabelText("conversation-child-0");
+  expect(screen.queryByLabelText("工作流画布")).not.toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", {
+      name: `查看步骤：${definition.steps[1].title}`,
+    }),
+  );
+  expect(screen.getByLabelText("conversation-child-1")).toBeInTheDocument();
+  expect(
+    screen.queryByLabelText("conversation-child-0"),
+  ).not.toBeInTheDocument();
+  expect(opened).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "执行结果" }));
+  expect(screen.getByText("result-1")).toBeVisible();
+  expect(
+    screen.queryByLabelText("conversation-child-1"),
+  ).not.toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", {
+      name: `在标签页打开：${definition.steps[0].title}`,
+    }),
+  );
+  expect(opened).toHaveBeenLastCalledWith(children[0]);
+  await user.click(
+    screen.getByRole("button", {
+      name: `查看步骤：${definition.steps[0].title}`,
+    }),
+  );
+  expect(screen.getByLabelText("conversation-child-0")).toBeInTheDocument();
+});
+
 it.each([
   ["cancelled", "从断点继续", "resume"],
   ["waiting", "继续当前步骤", "continue"],
@@ -134,7 +213,9 @@ it("requires explicit approval, sends the current revision and prevents double s
     screen.queryByRole("button", { name: "继续执行" }),
   ).not.toBeInTheDocument();
   // The inspector follows the selected node; approval must target the pending node.
-  fireEvent.click(await screen.findByLabelText("分析需求，已完成"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "查看步骤：分析需求" }),
+  );
   expect(
     screen.queryByRole("button", { name: "继续执行" }),
   ).not.toBeInTheDocument();
@@ -246,6 +327,7 @@ it("surfaces a waiting Agent request and removes it after the Agent resumes", as
   expect(within(records).getByText("进行中")).toBeVisible();
   await user.click(within(records).getByRole("button"));
   expect(onOpen).toHaveBeenLastCalledWith(updated);
+  await user.click(screen.getByRole("tab", { name: "流程图" }));
   const canvas = await screen.findByLabelText("工作流画布");
   expect(within(canvas).getByText("正在检查登录接口")).toBeInTheDocument();
 });

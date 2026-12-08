@@ -22,6 +22,13 @@ it("generates an editable draft without executing and starts only the revised pl
   };
   const created = vi.fn();
   vi.mocked(call).mockImplementation(async (command) => {
+    if (command === "agent_models")
+      return {
+        models: [],
+        defaultModel: "",
+        defaultEffort: "",
+        defaultServiceTier: "",
+      };
     if (command === "generate_workflow") return generated;
     if (command === "start_workflow") return demoSnapshot.tasks[0];
     throw new Error(`Unexpected command: ${command}`);
@@ -29,7 +36,11 @@ it("generates an editable draft without executing and starts only the revised pl
   function Editor() {
     const [editor, setEditor] = useState<WorkflowEditor>({
       sessionId: "draft",
-      definition: { ...newWorkflow(demoSnapshot.agents), goal: generated.goal },
+      definition: {
+        ...newWorkflow(demoSnapshot.agents),
+        goal: generated.goal,
+        defaultConfig: { model: "configured-model" },
+      },
       project: "/fixture",
     });
     return (
@@ -51,6 +62,7 @@ it("generates an editable draft without executing and starts only the revised pl
   }
   const user = userEvent.setup();
   render(<Editor />);
+  await user.click(screen.getByText("运行设置", { selector: "summary" }));
   await user.click(screen.getByRole("button", { name: "监管：关闭" }));
   await user.click(screen.getByRole("radio", { name: /自动接管/ }));
   await user.keyboard("{Escape}");
@@ -60,11 +72,18 @@ it("generates an editable draft without executing and starts only the revised pl
       "登录测试",
     ),
   );
-  expect(call).toHaveBeenCalledExactlyOnceWith("generate_workflow", {
-    goal: generated.goal,
-    name: "",
-    defaultAgentId: generated.defaultAgentId,
-  });
+  expect(
+    vi.mocked(call).mock.calls.filter(([cmd]) => cmd === "generate_workflow"),
+  ).toEqual([
+    [
+      "generate_workflow",
+      {
+        goal: generated.goal,
+        name: "",
+        defaultAgentId: generated.defaultAgentId,
+      },
+    ],
+  ]);
   expect(created).not.toHaveBeenCalled();
   await user.clear(screen.getByLabelText("任务内容"));
   await user.type(
@@ -72,7 +91,8 @@ it("generates an editable draft without executing and starts only the revised pl
     "只检查登录路由，保留现有接口",
   );
   await user.click(screen.getByRole("tab", { name: "执行", exact: true }));
-  const timeout = screen.getByLabelText("执行时限（分钟，可选）");
+  await user.click(screen.getByText("执行时限", { selector: "summary" }));
+  const timeout = screen.getByLabelText("最长执行时间（分钟）");
   expect(timeout).toHaveValue(null);
   await user.type(timeout, "45");
   await user.clear(timeout);
@@ -90,6 +110,7 @@ it("generates an editable draft without executing and starts only the revised pl
     definition: {
       ...layoutGraph(generated),
       supervision: { mode: "full", maxRetries: 2 },
+      defaultConfig: { model: "configured-model" },
       steps: [
         {
           ...layoutGraph(generated).steps[0],

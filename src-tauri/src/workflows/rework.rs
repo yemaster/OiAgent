@@ -31,6 +31,47 @@ pub(super) fn affected(run: &Run, source: usize) -> HashSet<usize> {
     }
 }
 
+/// Invalidates dependent results while keeping each Agent's conversation available.
+pub(super) fn reset(run: &mut Run, review: usize, source: usize) {
+    let affected = affected(run, source);
+    // Parallel reviewers may reject the same producer in one scheduler tick.
+    // Carry all their findings into the shared rework rather than losing one.
+    let report = run
+        .definition
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(i, step)| {
+            *i == review
+                || (affected.contains(i)
+                    && step.kind == "review"
+                    && run.steps[*i].status == "failed")
+        })
+        .map(|(i, step)| {
+            format!(
+                "验收要求：{}\n验收结果：{}",
+                step.prompt, run.steps[i].output
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    for i in affected {
+        let step = &mut run.steps[i];
+        step.status = "pending".into();
+        step.branch = None;
+        step.review_passed = None;
+        step.finished_at = None;
+        step.started_at = None;
+        step.resume_task_id = if run.definition.steps[i].uses_agent() {
+            step.task_ids.last().cloned()
+        } else {
+            None
+        };
+        step.repair_feedback = report.clone();
+    }
+    run.steps[review].repairs = run.steps[review].repairs.saturating_add(1);
+}
+
 pub(super) fn control<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     id: &str,
@@ -76,7 +117,7 @@ pub(super) fn control<R: tauri::Runtime>(
     if run.steps[source].task_ids.is_empty() {
         return Err("此 Agent 尚未执行".into());
     }
-    if affected.iter().any(|&i| run.steps[i].attempts >= 10) {
+    if run.definition.edges.is_none() && affected.iter().any(|&i| run.steps[i].attempts >= 10) {
         return Err("相关节点已达到 10 次执行上限".into());
     }
     crate::temporary_projects::check_available(&state.db.lock().unwrap(), &run.project)?;
@@ -101,25 +142,7 @@ pub(super) fn control<R: tauri::Runtime>(
     {
         runtime::cancel(app, &child.id)?;
     }
-    let report = format!(
-        "验收要求：{}\n验收结果：{}",
-        run.definition.steps[review].prompt, run.steps[review].output
-    );
-    for i in affected {
-        let step = &mut run.steps[i];
-        step.status = "pending".into();
-        step.branch = None;
-        step.finished_at = None;
-        step.started_at = None;
-        step.resume_task_id = None;
-        step.repair_feedback.clear();
-        if i != source {
-            step.output.clear();
-        }
-    }
-    run.steps[source].resume_task_id = run.steps[source].task_ids.last().cloned();
-    run.steps[source].repair_feedback = report;
-    run.steps[review].repairs += 1;
+    reset(&mut run, review, source);
     run.feedback = feedback.into();
     run.status = "running".into();
     run.pause_requested = false;

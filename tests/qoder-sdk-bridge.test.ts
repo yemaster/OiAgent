@@ -225,3 +225,34 @@ it("forwards follow-up and image content without stale daemon routing", async ()
   f.input.end();
   await f.done;
 });
+
+it("injects only workflow MCP tools into the official SDK session", async () => {
+  vi.stubEnv(
+    "OIAGENT_WORKFLOW_MCP",
+    JSON.stringify({
+      oiagent_workflow: {
+        type: "http",
+        url: "http://127.0.0.1:1234/mcp",
+        headers: { Authorization: "Bearer fixture" },
+      },
+    }),
+  );
+  try {
+    const f = fixture();
+    f.control("init", "initialize");
+    await vi.waitFor(() => expect(f.frames).toHaveLength(1));
+    const options = f.sdk.query.mock.calls[0][0].options;
+    expect(options.mcpServers.oiagent_workflow.type).toBe("http");
+    expect(options.allowedTools).toHaveLength(4);
+    expect(
+      options.allowedTools.every((name: string) =>
+        name.startsWith("mcp__oiagent_workflow__"),
+      ),
+    ).toBe(true);
+    expect(options.allowedTools).not.toContain("Bash");
+    f.input.end();
+    await f.done;
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

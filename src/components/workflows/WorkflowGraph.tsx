@@ -100,7 +100,8 @@ const StepCard = memo(function StepCard({
         )}
       >
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {(task || agent) && step.kind === "agent" ? (
+          {(task || agent) &&
+          (step.kind === "agent" || step.reviewMode === "agent") ? (
             <AgentIcon
               kind={task?.agentKind || agent!.kind}
               className="size-4"
@@ -109,7 +110,7 @@ const StepCard = memo(function StepCard({
             <Icon className="size-4" />
           )}
           <span className="truncate">
-            {step.kind === "agent"
+            {step.kind === "agent" || step.reviewMode === "agent"
               ? agent?.name ||
                 (task && (agentNames[task.agentKind] || task.agentKind)) ||
                 data.agentLabel ||
@@ -128,7 +129,7 @@ const StepCard = memo(function StepCard({
             <WorkflowStatus status={state.status} className="text-[11px]" />
           ) : (
             <span>
-              {step.kind === "agent"
+              {step.kind === "agent" || step.reviewMode === "agent"
                 ? `${data.inherited ? "默认 Agent · " : ""}${step.permission === "workspace-write" ? "修改项目" : "只读"}`
                 : step.kind === "condition"
                   ? "LLM 判断条件"
@@ -240,14 +241,22 @@ export function WorkflowGraph({
           ariaLabel: `${step.title}，${status}`,
           data: {
             step,
-            agentLabel: step.agentId || definition.defaultAgentId || "",
+            agentLabel:
+              step.agentId ||
+              (definition.collaboration?.enabled
+                ? "按协作偏好派发"
+                : definition.defaultAgentId) ||
+              "",
             agent: agents.find(
               (agent) =>
                 agent.id ===
-                (task?.agentId || step.agentId || definition.defaultAgentId),
+                (task?.agentId ||
+                  step.agentId ||
+                  (!definition.collaboration?.enabled &&
+                    definition.defaultAgentId)),
             ),
             task,
-            inherited: !step.agentId,
+            inherited: !step.agentId && !definition.collaboration?.enabled,
             state,
             root: !definition.edges?.some((e) => e.target === step.id),
           },
