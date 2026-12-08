@@ -13,6 +13,7 @@ OiAgent 会检测程序路径和版本，不自动安装或登录。所有下列
 | Qoder CLI CN | 结构化事件 | 支持，含子 Agent | 原生主会话 |
 | Gemini CLI | 结构化事件 | 暂不支持 | OiAgent 启动的会话 |
 | OpenCode | 结构化事件 | 暂不支持 | OiAgent 启动的会话 |
+| Oh my pi（OMP） | 原生 JSON 流式事件 | 暂不支持 | OiAgent 启动的会话 |
 | Aider、Goose | 文本输出 | 暂不支持 | 文本上下文 |
 | 自定义程序 | 文本或兼容事件 | 不自动识别 | 取决于启动参数 |
 
@@ -30,6 +31,7 @@ OiAgent 会检测程序路径和版本，不自动安装或登录。所有下列
 | Claude Code | `bypassPermissions` |
 | Qoder CN | `bypass_permissions`（原生 YOLO 别名） |
 | Qwen Code / Gemini CLI | `yolo` |
+| Oh my pi | `--approval-mode yolo`，仍遵循 OMP 的显式工具策略 |
 
 YOLO 不会自动启用，也不用于局域网任务。CLI 版本或组织策略仍可能限制该模式。
 
@@ -58,6 +60,20 @@ YOLO 不会自动启用，也不用于局域网任务。CLI 版本或组织策�
 
 接入依据：[CLI 参数](https://docs.qoder.cn/cli/cli-reference)、[SDK 权限](https://docs.qoder.cn/cli/sdk/permissions)、[会话存储](https://docs.qoder.cn/cli/sessions)。本机核对 CLI 1.1.81、SDK 1.0.56；验证使用无模型请求的握手和本地协议测试。
 
+## Oh my pi（OMP）
+
+安装并登录 `omp` 后，在 **Agent → 扫描** 中检测程序。新建任务、工作流节点和动态协作均可选择 **Oh my pi**。
+
+- 使用原生 `--mode json`，实时显示正文、思考和工具记录；追加消息通过 `--resume` 接续同一会话。
+- 模型菜单读取 `omp models --json`，包含提供方和模型支持的思考档位；沿用 OMP 的认证与模型配置。
+- 统计每条响应的输入、输出和缓存 Token，并读取当前模型的上下文容量。重复的轮次汇总不会重复计费。
+- **只读** 启用读取和搜索，并拦截其他工具调用；动态工作流自己的 MCP 调度与白板工具仍可用。它不是文件系统沙箱。
+- **Default** 沿用本机策略；其他选项对应 OMP 的原生审批模式。对话模式下，需要交互确认的操作由 OMP 拒绝；需要逐项确认时连接原生终端，不会自动改用 YOLO。
+- MCP 与 Skills 使用用户目录 `~/.omp/agent` 和项目目录 `.omp`，指令文件使用 `AGENTS.md`。动态协作通过运行期间的临时扩展注入 MCP，不修改全局或项目配置。
+- 当前保存 OiAgent 启动的对话；不导入既有 OMP 历史，也不回填原生终端中的新增消息。斜杠命令在原生终端执行。
+
+接入依据：[CLI 参数](https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md)、[MCP 配置](https://github.com/can1357/oh-my-pi/blob/main/docs/mcp-config.md)、[审批模式](https://github.com/can1357/oh-my-pi/blob/main/docs/approval-mode.md)。本机验证版本为 OMP 18.18.8，使用本地模拟模型接口验证流式输出、工具执行、MCP 与会话接续，不消耗模型额度。
+
 ## 启动参数
 
 高级设置的启动参数按行填写，每行是一个完整参数，不加 Shell 外层引号。含空格的路径、JSON 和模型配置值保持在同一行。环境变量使用独立的环境变量输入框。
@@ -76,7 +92,7 @@ Windows 优先使用 `.exe`，标准 npm Node 启动器直接调用对应脚本�
 
 ## 用量与子会话
 
-Codex、Claude Code、Qwen Code、Qoder CLI CN、Gemini CLI 和 OpenCode 可记录已上报的 Token；Aider、Goose 当前使用文本输出，用量显示「未上报」。自定义程序只有输出兼容用量事件时才有统计。
+Codex、Claude Code、Qwen Code、Qoder CLI CN、Gemini CLI、OpenCode 和 Oh my pi 可记录已上报的 Token；Aider、Goose 当前使用文本输出，用量显示「未上报」。自定义程序只有输出兼容用量事件时才有统计。
 
 子 Agent 记录独立计量，通过父会话继续操作；不提供子会话的继续按钮，避免误续父会话。
 
@@ -106,7 +122,7 @@ Codex、Claude Code、Qwen Code、Qoder CLI CN、Gemini CLI 和 OpenCode 可记�
 
 ## 账户配额
 
-Agent 卡片在能取得账户限额时显示进度条、已用比例，以及服务提供的剩余额度或重置时间。未登录、接口不支持或未返回比例时不显示。任务 Token 用量不等于账户配额。
+底部右侧的“额度”可集中查看本机账户限额，按 Agent 显示周期、已用比例、剩余额度和重置时间，并提供刷新及 Agent 管理入口。暂未上报的额度会显示对应状态，不视为零。Agent 页面仍在取得限额时显示相同进度条。任务 Token 用量不等于账户配额。
 
 - Codex：通过官方 [App Server](https://developers.openai.com/codex/app-server) 的 `account/rateLimits/read` 查询；通常需要 ChatGPT 账户登录。
 - Qoder CN：通过官方 [SDK 用量接口](https://docs.qoder.cn/cli/sdk/references-python) 查询套餐、加量包和组织额度；旧版 CLI 可能不支持。

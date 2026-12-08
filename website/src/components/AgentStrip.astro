@@ -1,0 +1,25 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+import { sitePath } from '../lib/links';
+const agents = [
+  ['Claude Code', 'claudecode-color'], ['Codex', 'codex'], ['Qoder CN', 'qoder'],
+  ['Qwen Code', 'qwen-color'], ['Gemini CLI', 'geminicli-color'], ['OpenCode', 'opencode'],
+];
+---
+
+<div class="agent-strip" aria-label="支持的 Agent">
+  <ul>
+    {agents.map(([name, asset]) => <li><img class:list={{ monochrome: ['codex', 'qoder', 'opencode'].includes(asset) }} src={sitePath(`agents/${asset}.svg`)} width="20" height="20" alt="" /><span>{name}</span></li>)}
+  </ul>
+  <a href={sitePath('docs/agents/')}>支持范围<Icon name="right-arrow" size={14} /></a>
+</div>
+
+<style>
+  .agent-strip { display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; padding-block: 1.5rem; }
+  ul { display: flex; flex-wrap: wrap; gap: 1rem 1.75rem; list-style: none; padding: 0; margin: 0; }
+  li { display: flex; align-items: center; gap: .5rem; color: var(--sl-color-gray-2); font-size: .8125rem; white-space: nowrap; }
+  img { flex-shrink: 0; object-fit: contain; }
+  a { display: inline-flex; align-items: center; gap: .4rem; flex-shrink: 0; color: var(--sl-color-gray-2); text-decoration: none; font-size: .8125rem; }
+  a:hover { color: var(--sl-color-white); }
+  @media (max-width: 50rem) { .agent-strip { align-items: start; flex-direction: column; } ul { gap: .875rem 1.25rem; } }
+</style>

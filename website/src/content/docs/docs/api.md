@@ -33,7 +33,9 @@ description: 区分 CLI 登录、Claude Code API 配置和 OiAgent 的 LLM API�
 
 ### LLM API
 
-使用兼容 Chat Completions 的服务。Base URL 包含服务商 API 前缀，例如 `https://provider.example/v1`，再填写模型 ID 和密钥。
+在“API 格式”中选择 **Chat Completions** 或 **OpenAI Responses**。Base URL 包含服务商 API 前缀，例如 `https://provider.example/v1`，无需附加 `/chat/completions` 或 `/responses`；再填写模型 ID 和密钥。
+
+原有配置默认使用 Chat Completions。在相同地址切换格式时，API Key 留空即可保留已保存的密钥。提示词优化、工作流、Skill 帮写、任务标题与监管共用所选格式；Responses 请求不保存服务端会话，未完成或被截断的响应会提示错误，不作为完整结果使用。格式对应 [OpenAI Responses 文档](https://developers.openai.com/api/docs/guides/migrate-to-responses)。
 
 远程服务须使用 HTTPS，localhost 允许 HTTP。连接测试会向所配置服务发送一条简短请求。
 

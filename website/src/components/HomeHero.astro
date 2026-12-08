@@ -2,6 +2,7 @@
 import { LinkButton } from '@astrojs/starlight/components';
 import DefaultHero from '@astrojs/starlight/components/Hero.astro';
 import WorkspacePreview from './WorkspacePreview.astro';
+import AgentStrip from './AgentStrip.astro';
 import { repository, sitePath } from '../lib/links';
 const isHome = Astro.locals.starlightRoute.entry.id === '' || Astro.locals.starlightRoute.entry.id === 'index';
 ---
@@ -9,22 +10,31 @@ const isHome = Astro.locals.starlightRoute.entry.id === '' || Astro.locals.starl
 {isHome ? (
   <div class="home-hero">
     <div class="hero-heading">
-      <h1 id="_top" data-page-title>Agent 的<br />桌面工作区</h1>
-      <div class="hero-actions">
-        <LinkButton href={`${repository}/releases`} icon="download">下载 OiAgent</LinkButton>
-        <LinkButton href={sitePath('docs/getting-started/')} variant="secondary" icon="right-arrow">开始使用</LinkButton>
+      <h1 id="_top" data-page-title>Agent 的<br /><span>桌面工作区</span></h1>
+      <div class="hero-start">
+        <div class="hero-actions">
+          <LinkButton href={`${repository}/releases`} icon="download" iconPlacement="start">下载 OiAgent</LinkButton>
+          <LinkButton href={sitePath('docs/getting-started/')} variant="secondary" icon="right-arrow">安装指南</LinkButton>
+        </div>
+        <a class="release-link" href={`${repository}/releases`}>查看版本与安装包</a>
       </div>
     </div>
     <WorkspacePreview />
+    <AgentStrip />
   </div>
 ) : <DefaultHero />}
 
 <style>
-  .home-hero { padding-top: clamp(2rem, 7vw, 5.5rem); }
-  .hero-heading { display: flex; align-items: end; justify-content: space-between; gap: 2rem; margin-bottom: 3rem; }
-  h1 { font-size: clamp(2.5rem, 5.3vw, 4.5rem); font-weight: 600; line-height: 1.18; color: var(--sl-color-white); letter-spacing: normal; }
-  .hero-actions { display: flex; flex-wrap: wrap; gap: .75rem; padding-bottom: .5rem; }
+  .home-hero { padding-top: clamp(1.75rem, 5vw, 4rem); }
+  .hero-heading { display: flex; align-items: end; justify-content: space-between; gap: 2rem; margin-bottom: clamp(2rem, 5vw, 3.5rem); }
+  h1 { font-size: clamp(2.5rem, 5vw, 4.25rem); font-weight: 550; line-height: 1.25; color: var(--sl-color-white); letter-spacing: -.035em; }
+  h1 span { color: var(--sl-color-gray-2); }
+  .hero-start { display: grid; gap: .875rem; padding-bottom: .375rem; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: .625rem; }
+  .release-link { justify-self: end; font-size: .75rem; color: var(--sl-color-gray-2); text-decoration: none; }
+  .release-link:hover { text-decoration: underline; text-underline-offset: .25em; }
   @media (max-width: 49.99rem) {
     .hero-heading { align-items: start; flex-direction: column; gap: 1.5rem; margin-bottom: 2rem; }
+    .release-link { justify-self: start; }
   }
 </style>

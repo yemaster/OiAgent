@@ -55,13 +55,13 @@ const diff = ` export function sortResults(items: Result[]) {
                 <details class="execution-record"><summary><Icon name="right-caret" size={13} /><span>执行过程 · 3 步</span><span class="done">已完成</span></summary><div><Icon name="document" size={15} />读取排序逻辑和已有测试</div><div class="waiting"><Icon name="pencil" size={15} />更新 2 个文件</div><div class="done"><Icon name="approve-check" size={15} /><code>npm test -- search</code></div></details>
                 <p>新增了同分排序与空结果测试，相关测试已通过。</p>
                 <a class="file-record" href={sitePath('docs/files/')}><Icon name="pencil" size={16} /><span>2 个文件已更新</span><Icon name="right-caret" size={14} /></a>
-                <div class="changed-file"><Icon name="seti:typescript" size={16} /><code>src/search.ts</code><span class="waiting">修改</span></div>
-                <div class="changed-file"><Icon name="seti:typescript" size={16} /><code>tests/search.test.ts</code><span class="done">新增</span></div>
+                <div class="changed-file"><Icon name="seti:typescript" size={16} /><code>src/search.ts</code><span><span class="done">+4</span> <span class="removed">−1</span></span></div>
+                <div class="changed-file"><Icon name="seti:typescript" size={16} /><code>tests/search.test.ts</code><span class="done">+18</span></div>
               </div>
               <div class="composer" aria-label="对话输入框示意"><span class="composer-placeholder">继续输入…</span><div class="composer-toolbar"><span class="permission"><Icon name="add-document" size={17} /><Icon name="approve-check-circle" size={15} />自动审批</span><span class="model"><img src={sitePath('agents/claudecode-color.svg')} width="15" height="15" alt="" />默认 API<Icon name="down-caret" size={12} /></span><span class="send" aria-hidden="true"><Icon name="up-arrow" size={17} /></span></div></div>
             </div>
             <aside class="overview" aria-label="任务概览示例">
-              <section><div class="overview-heading"><h3>Git 改动</h3><span>2 个文件</span></div><a class="overview-file" href={sitePath('docs/files/')}><Icon name="document" size={15} /><span>src/search.ts</span><small class="waiting">修改</small></a><a class="overview-file" href={sitePath('docs/files/')}><Icon name="document" size={15} /><span>search.test.ts</span><small class="done">新增</small></a></section>
+              <section><div class="overview-heading"><h3>Git 改动</h3><span>2 个文件</span></div><a class="overview-file" href={sitePath('docs/files/')}><Icon name="document" size={15} /><span>src/search.ts</span><small><span class="done">+4</span> <span class="removed">−1</span></small></a><a class="overview-file" href={sitePath('docs/files/')}><Icon name="document" size={15} /><span>search.test.ts</span><small class="done">+18</small></a></section>
               <section><h3>会话</h3><a class="resource-link" href={sitePath('docs/tasks/')}><Icon name="server" size={16} />进程和服务<span>0</span></a><a class="resource-link" href={sitePath('docs/files/')}><Icon name="document" size={16} />产物<span>2</span></a></section>
               <section><div class="overview-heading"><h3>目标</h3><span class="done">已完成</span></div><p>修复搜索结果排序，补充回归测试。</p><span class="usage">3/3 · 12.8k tokens</span></section>
               <section><h3>计划</h3><progress value="3" max="3" aria-label="示例计划已完成 3 项，共 3 项"></progress><ul class="plan-list">{['检查现有排序逻辑', '增加同分排序规则', '补充并运行回归测试'].map((step) => <li><Icon name="approve-check-circle" size={15} /><span>{step}</span></li>)}</ul></section>
@@ -73,7 +73,7 @@ const diff = ` export function sortResults(items: Result[]) {
         </TabItem>
         <TabItem label="search.ts" icon="document"><div class="preview-panel file-panel"><div class="panel-heading"><h2>src/search.ts</h2><a href={sitePath('docs/files/')}>文件编辑 <Icon name="right-arrow" size={15} /></a></div><div class="file-summary"><Icon name="code-branch" size={17} /><span>工作区与 HEAD 比较</span></div><Code code={diff} lang="diff" title="src/search.ts" /></div></TabItem>
       </Tabs>
-      <div class="workspace-status"><span><Icon name="seti:folder" size={13} />storefront</span><a href={sitePath('docs/terminal/')}><Icon name="seti:shell" size={14} />终端</a><span>UTF-8</span></div>
+      <div class="workspace-status"><span><Icon name="seti:folder" size={13} />storefront</span><a href={sitePath('docs/terminal/')}><Icon name="seti:shell" size={14} />终端</a><a href={sitePath('docs/agents/#账户配额')}>额度</a></div>
     </div>
   </div>
   <figcaption>工作区示意 · 可切换标签查看任务与文件</figcaption>
@@ -114,18 +114,20 @@ const diff = ` export function sortResults(items: Result[]) {
   .history-link { display: flex; align-items: center; gap: .25rem; margin: 1rem .5rem 0; color: var(--sl-color-gray-3); font-size: .6875rem; }
   .history-link:hover { color: var(--sl-color-text-accent); }
   .preview-content { min-width: 0; border: 1px solid var(--oi-border); border-radius: .875rem; background: var(--sl-color-bg); overflow: hidden; }
-  .content-header { padding: 0 1rem; border-bottom: 1px solid var(--oi-border); font-size: .75rem; }
+  .content-header { padding: 0 1rem; font-size: .75rem; }
   .content-header strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .breadcrumb { display: flex; align-items: center; gap: .375rem; color: var(--sl-color-gray-3); white-space: nowrap; }
   .project-pill { display: flex; align-items: center; gap: .375rem; border-radius: 1rem; padding: .2rem .6rem; margin-left: .5rem; background: var(--oi-surface); color: var(--sl-color-gray-2); font-size: .6875rem; }
   .header-actions { display: flex; gap: .2rem; margin-left: auto; color: var(--sl-color-gray-2); }
   .header-actions a { display: grid; place-items: center; width: 1.875rem; height: 1.875rem; border-radius: .375rem; }
   .header-actions a:hover, .header-actions .active { background: var(--oi-selected); }
-  .preview-content :global(starlight-tabs) { display: block; } .preview-content :global(.tablist-wrapper) { background: var(--oi-surface); }
-  .preview-content :global([role='tablist']) { border-bottom: 1px solid var(--oi-border); padding: 0; gap: 0; }
+  .preview-content :global(starlight-tabs) { display: block; } .preview-content :global(.tablist-wrapper) { background: var(--sl-color-bg); }
+  .preview-content :global([role='tablist']) { border: 0; padding: .375rem; gap: .25rem; }
   .preview-content :global(.tab) { margin-bottom: 0; }
-  .preview-content :global(.tab > [role='tab']) { border: 0; border-right: 1px solid var(--oi-border); font-size: .75rem; padding: .625rem .875rem; white-space: nowrap; font-weight: 400; box-shadow: none; color: var(--sl-color-gray-2); }
-  .preview-content :global(.tab > [aria-selected='true']) { color: var(--sl-color-white); background: var(--sl-color-bg); box-shadow: inset 0 2px var(--sl-color-text-accent); }
+  .preview-content :global(.tab > [role='tab']) { border: 0; border-radius: .375rem; font-size: .75rem; padding: .375rem .625rem; white-space: nowrap; font-weight: 400; box-shadow: none; color: var(--sl-color-gray-2); }
+  .preview-content :global(.tab > [role='tab']:hover) { background: var(--oi-surface); color: var(--sl-color-white); }
+  .preview-content :global(.tab > [aria-selected='true']) { color: var(--sl-color-white); background: var(--oi-selected); box-shadow: none; }
+  @media (prefers-reduced-motion: no-preference) { .preview-content :global(.tab > [role='tab']) { transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), color 180ms ease-out; } }
   .preview-content :global([role='tabpanel']) { margin-top: 0; }
   .conversation-layout { display: grid; grid-template-columns: minmax(0, 1fr) 13.25rem; gap: 1rem; padding: 1rem; min-height: 30rem; }
   .conversation { display: flex; min-width: 0; flex-direction: column; } .conversation-messages { padding: .375rem .25rem 1.25rem; }
@@ -144,7 +146,7 @@ const diff = ` export function sortResults(items: Result[]) {
   .composer-toolbar, .permission, .model { display: flex; align-items: center; gap: .4rem; } .composer-toolbar { font-size: .625rem; color: var(--sl-color-gray-2); }
   .model { margin-left: auto; white-space: nowrap; } .permission { white-space: nowrap; }
   .send { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex-shrink: 0; border-radius: .5rem; background: var(--oi-selected); color: var(--sl-color-gray-3); margin-left: .25rem; }
-  .overview { align-self: start; min-width: 0; border: 1px solid var(--oi-border); border-radius: .875rem; padding: 0 .875rem; background: color-mix(in srgb, var(--oi-surface) 94%, var(--sl-color-accent)); }
+  .overview { align-self: start; min-width: 0; border: 1px solid var(--oi-border); border-radius: .875rem; padding: 0 .875rem; background: var(--oi-surface); }
   .overview section { padding: .875rem 0; } .overview section + section { border-top: 1px solid var(--oi-border); }
   .overview h3 { margin: 0; font-size: .6875rem; color: var(--sl-color-gray-2); font-weight: 500; }
   .overview-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; } .overview-heading > span { font-size: .625rem; color: var(--sl-color-gray-3); }
@@ -154,6 +156,7 @@ const diff = ` export function sortResults(items: Result[]) {
   .overview-file:hover, .resource-link:hover { color: var(--sl-color-text-accent); } .overview-file > :first-child, .resource-link > :first-child { flex-shrink: 0; color: var(--sl-color-gray-3); }
   .overview progress { display: block; width: 100%; height: 3px; border: 0; margin: .75rem 0; border-radius: 2px; accent-color: var(--oi-success); }
   .overview progress::-webkit-progress-bar { background: var(--oi-border); border-radius: 2px; } .overview progress::-webkit-progress-value { background: var(--oi-success); border-radius: 2px; } .overview progress::-moz-progress-bar { background: var(--oi-success); }
+  .removed { color: var(--oi-danger); }
   .usage { font-size: .625rem; color: var(--sl-color-gray-3); }
   .plan-list { display: grid; gap: .5rem; padding: 0; margin: 0; list-style: none; font-size: .6875rem; } .plan-list li { display: flex; gap: .4rem; align-items: start; color: var(--oi-success); } .plan-list li > :first-child { margin-top: .15rem; flex-shrink: 0; } .plan-list span { color: var(--sl-color-gray-3); text-decoration: line-through; }
   .preview-panel { padding: 1.5rem; min-height: 30rem; } .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; }
@@ -164,7 +167,7 @@ const diff = ` export function sortResults(items: Result[]) {
   .running, .status-dot.selected { color: var(--sl-color-text-accent); } .waiting { color: var(--oi-warning); } .done, .overview-heading > .done { color: var(--oi-success); }
   .file-summary { display: flex; align-items: center; gap: .5rem; margin-bottom: 1.25rem; color: var(--sl-color-gray-2); } .file-panel :global(.expressive-code) { font-size: .75rem; }
   .workspace-status { display: flex; align-items: center; gap: .75rem; border-top: 1px solid var(--oi-border); padding: .25rem .75rem; color: var(--sl-color-gray-3); font-size: .625rem; } .workspace-status > * { display: inline-flex; align-items: center; gap: .375rem; } .workspace-status > :nth-child(2) { margin-left: auto; }
-  figcaption { text-align: right; color: var(--sl-color-gray-3); font-size: .75rem; margin-top: .75rem; }
+  figcaption { text-align: left; color: var(--sl-color-gray-3); font-size: .75rem; margin-top: .75rem; }
   @media (max-width: 66rem) { .window { grid-template-columns: 12.75rem minmax(0, 1fr); } .brand-header { gap: .375rem; padding-inline: .625rem; } .navigation-icons { gap: .125rem; } .conversation-layout { grid-template-columns: minmax(0, 1fr) 11.5rem; gap: .75rem; padding: .875rem; } .project-pill { display: none; } }
   @media (max-width: 56rem) { .window { grid-template-columns: minmax(0, 1fr); padding: .5rem; } .workspace-navigation { display: none; } .conversation-layout { grid-template-columns: minmax(0, 1fr) 13rem; } }
   @media (max-width: 38rem) { .window { padding: .25rem; border-radius: 1rem; } .content-header { padding-inline: .75rem; gap: .375rem; } .breadcrumb { display: none; } .conversation-layout { grid-template-columns: minmax(0, 1fr); padding: .875rem; } .overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1rem; } .overview section:nth-child(2) { border-top: 0; } .conversation-messages { padding-bottom: 1rem; } .preview-panel { padding: 1.25rem 1rem; } .task-row { flex-wrap: wrap; gap: .5rem; } .task-text { flex-basis: calc(100% - 2.5rem); } .task-status { margin-left: 2rem; } figcaption { text-align: left; font-size: .6875rem; } }

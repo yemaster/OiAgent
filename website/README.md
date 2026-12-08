@@ -25,11 +25,14 @@ npm run dev
 | 首页入口 | `src/content/docs/index.mdx` |
 | 首页展示与工作区示例 | `src/components/HomeHero.astro`、`HomeSections.astro`、`WorkspacePreview.astro` |
 | 文档内容 | `src/content/docs/docs/` |
+| 文档首页与位置导航 | `src/components/DocsIndex.astro`、`DocPageTitle.astro` |
 | 顶部导航与页脚 | `src/components/SiteHeader.astro`、`SiteFooter.astro` |
 | 侧栏与站点配置 | `astro.config.mjs` |
 | 主题变量与组件样式 | `src/styles/theme.css` |
 
-首页的工作区示意使用固定示例内容，默认展示任务对话，支持切换任务列表和文件视图。布局与桌面端一致：左侧按项目分组任务，右侧概览展示 Git 改动、会话资源、目标和计划。示意图不连接本机程序。导航、搜索、主题选择、标签和文档组件复用 Starlight；不引入另一套前端框架。
+首页以工作区示例为主体，接着提供任务、协作与配置入口。工作区示意使用固定示例内容，默认展示任务对话，可切换任务列表和文件视图；协作分工是可配置工作流的示例，不连接本机程序。标签以浅背景和文字对比区分选中状态，与桌面端保持一致。
+
+文档首页按任务与项目、配置与连接、开发与扩展组织入口；文章保留左侧导航、位置导航、右侧章节目录和上下篇链接。搜索、主题选择、移动端目录及示例标签继续复用 Starlight 的键盘交互，不新增客户端框架。浅深色主题、窄屏和减少动态效果使用同一套样式变量。
 
 ```sh
 npm run build

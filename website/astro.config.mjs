@@ -30,6 +30,7 @@ export default defineConfig({
         Header: "./src/components/SiteHeader.astro",
         Hero: "./src/components/HomeHero.astro",
         Footer: "./src/components/SiteFooter.astro",
+        PageTitle: "./src/components/DocPageTitle.astro",
       },
       expressiveCode: { themes: ["github-light", "github-dark"] },
       sidebar: [
@@ -43,7 +44,7 @@ export default defineConfig({
           ],
         },
         {
-          label: "日常使用",
+          label: "任务与项目",
           items: [
             { label: "任务与历史", slug: "docs/tasks" },
             { label: "终端与审批", slug: "docs/terminal" },
@@ -54,7 +55,7 @@ export default defineConfig({
           ],
         },
         {
-          label: "配置",
+          label: "配置与连接",
           items: [
             { label: "API 与密钥", slug: "docs/api" },
             { label: "指令文件", slug: "docs/instructions" },

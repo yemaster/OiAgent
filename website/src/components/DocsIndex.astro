@@ -1,0 +1,56 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+import { sitePath } from '../lib/links';
+const groups = [
+  { title: '任务与项目', links: [
+    ['工作区与偏好', 'workspace', '导航、标签、快捷键与外观'],
+    ['任务与历史', 'tasks', '发起、继续与归档对话'],
+    ['文件与改动', 'files', '编辑文件与审阅差异'],
+    ['终端与审批', 'terminal', '原生 TUI 与权限处理'],
+    ['临时项目', 'temporary-projects', '保留项目与清理空间'],
+    ['Agent 协作与自动化', 'automation', '分配步骤、工作流与定时任务'],
+  ] },
+  { title: '配置与连接', links: [
+    ['Agent 支持范围', 'agents', '安装、模型与接入能力'],
+    ['API 与密钥', 'api', 'Claude 服务与模型配置'],
+    ['指令文件', 'instructions', '用户与项目的 Agent 指令'],
+    ['MCP、Skills 与插件', 'extensions', '配置工具与扩展能力'],
+    ['局域网连接', 'lan', '配对设备与运行远程任务'],
+    ['对话命令', 'slash-commands', '会话中的快捷操作'],
+  ] },
+];
+const developerLinks = [['开发与发布', 'development'], ['应用插件开发', 'plugin-development'], ['自定义 Agent 接入', 'agent-integration'], ['发布安装包', 'releasing']];
+---
+
+<div class="docs-index not-content">
+  <a class="start-link" href={sitePath('docs/getting-started/')}><div><strong>安装与首次使用</strong><span>安装应用，连接 Agent，创建第一个任务。</span></div><Icon name="right-arrow" size={22} /></a>
+  <div class="guide-groups">
+    {groups.map((group) => <section><h2>{group.title}</h2><ul>{group.links.map(([title, slug, description]) => <li><a href={sitePath(`docs/${slug}/`)}><div><strong>{title}</strong><span>{description}</span></div><Icon name="right-arrow" size={15} /></a></li>)}</ul></section>)}
+  </div>
+  <section class="developer-guides"><h2>开发与扩展</h2><ul>{developerLinks.map(([title, slug]) => <li><a href={sitePath(`docs/${slug}/`)}>{title}<Icon name="right-arrow" size={15} /></a></li>)}</ul></section>
+  <div class="help-links"><a href={sitePath('docs/reference/')}>数据位置与常见问题<Icon name="right-arrow" size={15} /></a><a href={sitePath('docs/design-notes/')}>设计记录<Icon name="right-arrow" size={15} /></a></div>
+</div>
+
+<style>
+  .docs-index { padding-top: .25rem; }
+  a { color: var(--sl-color-white); text-decoration: none; }
+  .start-link { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; border: 1px solid var(--oi-border); border-radius: .625rem; background: var(--oi-surface); padding: 1.5rem; }
+  .start-link strong { font-size: 1.0625rem; font-weight: 550; }
+  .start-link span { display: block; margin-top: .375rem; font-size: .875rem; color: var(--sl-color-gray-2); }
+  .start-link:hover { border-color: var(--sl-color-gray-4); }
+  .guide-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.25rem; padding-block: 2.5rem 2rem; }
+  h2 { margin: 0 0 1rem; font-size: .8125rem; font-weight: 550; color: var(--sl-color-gray-2); }
+  ul { list-style: none; padding: 0; margin: 0; }
+  .guide-groups li + li { border-top: 1px solid var(--oi-border); }
+  .guide-groups a { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .9375rem; }
+  .guide-groups strong { display: block; font-size: .9375rem; font-weight: 500; }
+  .guide-groups span { display: block; margin-top: .25rem; font-size: .8125rem; color: var(--sl-color-gray-2); }
+  a :global(svg) { color: var(--sl-color-gray-3); flex-shrink: 0; }
+  a:hover strong, a:hover { color: var(--sl-color-text-accent); }
+  .developer-guides { border-top: 1px solid var(--oi-border); padding-top: 1.75rem; }
+  .developer-guides ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem 2.25rem; }
+  .developer-guides a { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .625rem; font-size: .875rem; }
+  .help-links { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; border-top: 1px solid var(--oi-border); margin-top: 1.75rem; padding-top: 1.25rem; }
+  .help-links a { display: inline-flex; align-items: center; gap: .5rem; font-size: .8125rem; color: var(--sl-color-gray-2); }
+  @media (max-width: 38rem) { .guide-groups { grid-template-columns: 1fr; gap: 2rem; } .developer-guides ul { grid-template-columns: 1fr; } .start-link { padding: 1.125rem; } }
+</style>
